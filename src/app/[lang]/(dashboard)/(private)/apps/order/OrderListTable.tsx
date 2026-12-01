@@ -77,15 +77,14 @@ const parseDeliveryAddress = (address: string | null | undefined): string => {
       if (parsed.customerName) parts.push(parsed.customerName)
       if (parsed.customerPhone) parts.push(parsed.customerPhone)
       if (parsed.customerNotes) parts.push(`(${parsed.customerNotes})`)
-      
-return parts.join(' | ')
+
+      return parts.join(' | ')
     }
   } catch {
     // not JSON
   }
 
-  
-return address
+  return address
 }
 
 const fuzzyFilter: FilterFn<any> = (row, columnId, value, addMeta) => {
@@ -216,8 +215,7 @@ const OrderListTable = () => {
       if (value == null) return ''
       const str = String(value)
 
-      
-return `"${str.replace(/"/g, '""')}"`
+      return `"${str.replace(/"/g, '""')}"`
     }
 
     const rows = ordersToExport.map(order =>
@@ -262,7 +260,10 @@ return `"${str.replace(/"/g, '""')}"`
     const selectedIds = table.getSelectedRowModel().rows.map(row => row.original.id)
 
     try {
-      const result = await post(orderEndpoints.bulkCancelOrder, { ids: selectedIds }) as { status: string; message?: string }
+      const result = (await post(orderEndpoints.bulkCancelOrder, { ids: selectedIds })) as {
+        status: string
+        message?: string
+      }
 
       if (result.status === 'success') {
         toast.success(result?.message || 'Orders deleted successfully.')
@@ -329,6 +330,10 @@ return `"${str.replace(/"/g, '""')}"`
         header: 'Total Amount',
         cell: ({ row }) => <Typography>€{row.original.totalAmount}</Typography>
       }),
+      columnHelper.accessor('couponCode', {
+        header: 'Coupon',
+        cell: ({ row }) => <Typography>{row.original.couponCode || '-'}</Typography>
+      }),
       columnHelper.accessor('paymentStatus', {
         header: 'Payment Status',
         cell: ({ row }) => (
@@ -357,9 +362,7 @@ return `"${str.replace(/"/g, '""')}"`
         header: 'Order Items',
         cell: ({ row }) => {
           const orderItems = row.original.orderItems ?? row.original.items ?? []
-
-          
-return <Typography>{Array.isArray(orderItems) ? `${orderItems.length} items` : '0 items'}</Typography>
+          return <Typography>{Array.isArray(orderItems) ? `${orderItems.length} items` : '0 items'}</Typography>
         }
       }),
       columnHelper.accessor('action', {
@@ -524,15 +527,13 @@ return <Typography>{Array.isArray(orderItems) ? `${orderItems.length} items` : '
               </tbody>
             ) : (
               <tbody>
-                {table
-                  .getRowModel().rows
-                  .map(row => (
-                    <tr key={row.id} className={classnames({ selected: row.getIsSelected() })}>
-                      {row.getVisibleCells().map(cell => (
-                        <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>
-                      ))}
-                    </tr>
-                  ))}
+                {table.getRowModel().rows.map(row => (
+                  <tr key={row.id} className={classnames({ selected: row.getIsSelected() })}>
+                    {row.getVisibleCells().map(cell => (
+                      <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>
+                    ))}
+                  </tr>
+                ))}
               </tbody>
             )}
           </table>
