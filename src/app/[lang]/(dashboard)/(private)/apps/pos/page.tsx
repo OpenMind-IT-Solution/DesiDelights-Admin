@@ -16,6 +16,7 @@ import {
   Fab,
   Grid,
   IconButton,
+  InputAdornment,
   List,
   ListItem,
   ListItemSecondaryAction,
@@ -27,24 +28,30 @@ import {
 
 // Type Imports
 import {
+  CloseCircleOutline,
+  Magnify,
   MinusCircleOutline,
   PlusCircleOutline,
   ShoppingOutline,
   TrashCanOutline
 } from 'mdi-material-ui'
 
+import { useSession } from 'next-auth/react'
+
 import type { Category } from '@/types/apps/categoryTypes'
 import type { MenuItems } from '@/types/apps/menuTypes'
 import type { CartItem, OrderSummary } from '@/types/apps/posTypes'
+import type { RestaurantTypes } from '@/types/apps/restaurantTypes'
 
 // API Imports
 import CustomTextField from '@/@core/components/mui/TextField'
-import { post, put } from '@/services/apiService'
+import { get, post, put } from '@/services/apiService'
 import { categoriesEndpoints } from '@/services/endpoints/category'
 import { menuEndpoints } from '@/services/endpoints/menu'
 import { couponEndpoints } from '@/services/endpoints/coupon'
 import { orderEndpoints } from '@/services/endpoints/order'
 import { posEndpoints } from '@/services/endpoints/pos'
+import { restaurantEndpoints } from '@/services/endpoints/restaurant'
 import { getImageUrl } from '@/utils/getImageUrl'
 import ReceiptDialog from '@/components/dialogs/receipt-dialog/ReceiptDialog'
 import type { ReceiptDialogHandle } from '@/components/dialogs/receipt-dialog/ReceiptDialog'
@@ -52,12 +59,17 @@ import type { ReceiptDialogHandle } from '@/components/dialogs/receipt-dialog/Re
 const DEFAULT_VAT_RATE = 0.12
 
 const Pos = () => {
+  // Session
+  const { data: session } = useSession()
+
   // States
   const [menuItems, setMenuItems] = useState<MenuItems[]>([])
   const [categories, setCategories] = useState<Category[]>([])
+  const [restaurant, setRestaurant] = useState<RestaurantTypes | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [selectedCategory, setSelectedCategory] = useState<number | null>(null)
+  const [searchQuery, setSearchQuery] = useState('')
   const [cart, setCart] = useState<CartItem[]>([])
   const [orderPlaced, setOrderPlaced] = useState(false)
   const [orderNumber, setOrderNumber] = useState<number | null>(null)
@@ -65,9 +77,14 @@ const Pos = () => {
   const [customerName, setCustomerName] = useState('')
   const [customerPhone, setCustomerPhone] = useState('')
   const [customerNotes, setCustomerNotes] = useState('')
-  const [paymentMethod, setPaymentMethod] = useState('cash')
+  const [paymentMethod, setPaymentMethod] = useState('card')
+  const [orderType, setOrderType] = useState('dine-in')
+  const [tableNumber, setTableNumber] = useState('')
+  const [cashReceived, setCashReceived] = useState<number | null>(null)
   const [couponCode, setCouponCode] = useState('')
   const [discountAmount, setDiscountAmount] = useState(0)
+  const [discountType, setDiscountType] = useState('')
+  const [discountValue, setDiscountValue] = useState(0)
   const [couponError, setCouponError] = useState('')
   const [couponLoading, setCouponLoading] = useState(false)
   const [availableCoupons, setAvailableCoupons] = useState<any[]>([])
@@ -141,7 +158,7 @@ const Pos = () => {
       })
 
       if (result.status === 'success') {
-        setAvailableCoupons(result.data.coupons || [])
+        setAvailableCoupons((result.data.coupons || []).filter((c: any) => c.isAdminEligible !== false))
       }
     } catch {
       // Silently fail - coupons are optional
@@ -160,18 +177,47 @@ const Pos = () => {
     fetchData()
   }, [fetchCategories, fetchMenuItems, fetchCoupons])
 
-  // Filter menu items by category
-  const filteredMenuItems =
+  // Fetch restaurant info for the receipt header/footer
+  useEffect(() => {
+    const raw = session?.user?.restaurantId
 
-    // Filter items by category
-    selectedCategory !== null
-      ? menuItems.filter(item => {
-          const ids = item.categories?.map(c => c.id) || (item as any).categoryId || []
+    let restaurantId: number | null = null
 
-          
-return ids.includes(selectedCategory)
-        })
-      : menuItems
+    if (typeof raw === 'string') {
+      try {
+        restaurantId = JSON.parse(raw)[0] ?? null
+      } catch {
+        restaurantId = null
+      }
+    } else if (Array.isArray(raw)) {
+      restaurantId = raw[0] ?? null
+    } else if (raw != null) {
+      restaurantId = Number(raw) || null
+    }
+
+    if (restaurantId == null) return
+
+    get(restaurantEndpoints.getRestaurantById(restaurantId))
+      .then((result: any) => {
+        if (result?.status === 'success' && result.data) {
+          setRestaurant(result.data)
+        }
+      })
+      .catch(() => {
+        // Restaurant info is non-critical - receipt falls back to brand defaults
+      })
+  }, [session?.user?.restaurantId])
+
+  // Filter menu items by category and search
+  const filteredMenuItems = menuItems.filter(item => {
+    const ids = item.categories?.map(c => c.id) || (item as any).categoryId || []
+    const matchesCategory = selectedCategory === null || ids.includes(selectedCategory)
+
+    const matchesSearch =
+      searchQuery.trim() === '' || item.name.toLowerCase().includes(searchQuery.trim().toLowerCase())
+
+    return matchesCategory && matchesSearch
+  })
 
   // Get active categories for filter
   const activeCategories = categories.filter(cat => cat.status === 'active')
@@ -268,7 +314,7 @@ return ids.includes(selectedCategory)
     setCouponError('')
 
     try {
-      const result: any = await post(couponEndpoints.validateCoupon, {
+      const result: any = await post(posEndpoints.validateCoupon, {
         couponCode: code.trim(),
         subtotal: orderSummary.subtotal
       })
@@ -276,14 +322,20 @@ return ids.includes(selectedCategory)
       if (result.status === 'success') {
         setCouponCode(code)
         setDiscountAmount(result.data.discountAmount)
+        setDiscountType(result.data.discountType ?? '')
+        setDiscountValue(result.data.discountValue ?? 0)
       } else {
         setCouponCode('')
         setDiscountAmount(0)
+        setDiscountType('')
+        setDiscountValue(0)
         setCouponError(result.message || 'Invalid coupon')
       }
     } catch (err: any) {
       setCouponCode('')
       setDiscountAmount(0)
+      setDiscountType('')
+      setDiscountValue(0)
       setCouponError(err?.message || 'Failed to validate coupon')
     } finally {
       setCouponLoading(false)
@@ -294,6 +346,8 @@ return ids.includes(selectedCategory)
     setCouponCode('')
 
     setDiscountAmount(0)
+    setDiscountType('')
+    setDiscountValue(0)
     setCouponError('')
   }
 
@@ -331,6 +385,10 @@ return ids.includes(selectedCategory)
           customerPhone: customerPhone.trim() || undefined,
           customerNotes: customerNotes.trim() || undefined,
           paymentMethod,
+          orderType,
+          tableNumber: tableNumber.trim() || undefined,
+          cashierName: session?.user?.name || undefined,
+          cashReceived: cashReceived ?? undefined,
           couponCode: couponCode.trim() || undefined,
           discountAmount
         }
@@ -366,9 +424,9 @@ return ids.includes(selectedCategory)
   }
 }
 
-  // Save order before dialog captures and prints
-  const handleBeforePrint = async () => {
-    if (cart.length === 0) return
+  // Save order before dialog captures and prints. Returns the new order id when available.
+  const handleBeforePrint = async (): Promise<number | string | null | undefined | void> => {
+    if (cart.length === 0) return undefined
 
     try {
       const payload = {
@@ -384,6 +442,10 @@ return ids.includes(selectedCategory)
         customerPhone: customerPhone.trim() || undefined,
         customerNotes: customerNotes.trim() || undefined,
         paymentMethod,
+        orderType,
+        tableNumber: tableNumber.trim() || undefined,
+        cashierName: session?.user?.name || undefined,
+        cashReceived: cashReceived ?? undefined,
         couponCode: couponCode.trim() || undefined,
         discountAmount
       }
@@ -393,11 +455,11 @@ return ids.includes(selectedCategory)
 
       setOrderNumber(newOrderId)
       setOrderPlaced(true)
-      removeCoupon()
-      setCart([])
-      setShowReceipt(false)
+
+      return newOrderId
     } catch {
       // Silently fail
+      return undefined
     }
   }
 
@@ -410,6 +472,9 @@ return ids.includes(selectedCategory)
     setCustomerName('')
     setCustomerPhone('')
     setCustomerNotes('')
+    setTableNumber('')
+    setCashReceived(null)
+    removeCoupon()
   }
 
   return (
@@ -425,6 +490,48 @@ return ids.includes(selectedCategory)
       <Box sx={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
         {/* Left Panel - Menu */}
         <Box sx={{ width: '70%', p: 2, overflow: 'auto' }}>
+          {/* Search Bar */}
+          <Box sx={{ mb: 3, display: 'flex', justifyContent: 'flex-end' }}>
+            <CustomTextField
+              size='small'
+              placeholder='Search menu items...'
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+              sx={{
+                width: 350,
+                '& .MuiOutlinedInput-root': {
+                  borderRadius: 3,
+                  bgcolor: 'background.paper',
+                  boxShadow: theme => theme.shadows[1],
+                  transition: 'box-shadow 0.2s ease, border-color 0.2s ease',
+                  '&:hover, &.Mui-focused': {
+                    boxShadow: theme => `0 0 0 3px ${theme.palette.primary.main}22`
+                  }
+                }
+              }}
+              InputProps={{
+                startAdornment: (
+                  <InputAdornment position='start'>
+                    <Magnify sx={{ color: 'primary.main' }} />
+                  </InputAdornment>
+                ),
+                endAdornment: searchQuery && (
+                  <InputAdornment position='end'>
+                    <IconButton size='small' onClick={() => setSearchQuery('')} aria-label='Clear search'>
+                      <CloseCircleOutline fontSize='small' />
+                    </IconButton>
+                  </InputAdornment>
+                )
+              }}
+            />
+            {searchQuery.trim() !== '' && (
+              <Typography variant='caption' color='text.secondary' sx={{ mt: 0.5, textAlign: 'right', display: 'block' }}>
+                {filteredMenuItems.length} {filteredMenuItems.length === 1 ? 'item' : 'items'} found
+                {selectedCategory !== null ? ' in this category' : ''}
+              </Typography>
+            )}
+          </Box>
+
           {/* Category Filter */}
           <Box sx={{ mb: 3 }}>
             <Typography variant='h6' gutterBottom>
@@ -649,7 +756,8 @@ return ids.includes(selectedCategory)
             name: item.name,
             quantity: item.quantity,
             total: item.total,
-            vatRate: menuItem?.vatRate ?? 12
+            vatRate: menuItem?.vatRate ?? 12,
+            addons: item.addons
           }
         })}
         subtotal={orderSummary.subtotal}
@@ -658,19 +766,30 @@ return ids.includes(selectedCategory)
         )}
         vatTotal={orderSummary.vatTotal}
         total={orderSummary.total}
+        grandTotal={Math.max(0, orderSummary.total - discountAmount)}
         discountAmount={discountAmount}
+        discountType={discountType}
+        discountValue={discountValue}
+        receiptNumber={orderNumber ?? undefined}
         showPlaceOrder
         isPlacing={isPlacing}
         onPlaceOrder={placeOrder}
         onBeforePrint={handleBeforePrint}
         paymentMethod={paymentMethod}
         onPaymentMethodChange={setPaymentMethod}
+        orderType={orderType}
+        onOrderTypeChange={setOrderType}
+        tableNumber={tableNumber}
+        cashierName={session?.user?.name ?? undefined}
+        cashReceived={cashReceived}
+        onCashReceivedChange={setCashReceived}
         customerName={customerName}
         onCustomerNameChange={setCustomerName}
         customerPhone={customerPhone}
         onCustomerPhoneChange={setCustomerPhone}
         customerNotes={customerNotes}
         onCustomerNotesChange={setCustomerNotes}
+        restaurant={restaurant ?? undefined}
       />
 
       {/* Floating Action Button for New Order */}

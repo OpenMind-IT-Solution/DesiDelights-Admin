@@ -9,6 +9,7 @@ import Card from '@mui/material/Card'
 import Checkbox from '@mui/material/Checkbox'
 import Chip from '@mui/material/Chip'
 import IconButton from '@mui/material/IconButton'
+import Menu from '@mui/material/Menu'
 import MenuItem from '@mui/material/MenuItem'
 import TablePagination from '@mui/material/TablePagination'
 import type { TextFieldProps } from '@mui/material/TextField'
@@ -32,11 +33,13 @@ import { toast } from 'react-toastify'
 import { useSession } from 'next-auth/react'
 
 import type { OrderType } from '@/types/apps/orderTypes'
+import type { RestaurantTypes } from '@/types/apps/restaurantTypes'
 import type { ThemeColor } from '@core/types'
 
 // Component Imports
-import { post, put } from '@/services/apiService'
+import { get, post, put } from '@/services/apiService'
 import { orderEndpoints } from '@/services/endpoints/order'
+import { restaurantEndpoints } from '@/services/endpoints/restaurant'
 import OrderItemsDrawer from '@components/dialogs/OrderItemsDrawer'
 import TablePaginationComponent from '@components/TablePaginationComponent'
 import CustomTextField from '@core/components/mui/TextField'
@@ -44,6 +47,8 @@ import tableStyles from '@core/styles/table.module.css'
 import AddOrderDrawer from './AddOrderDrawer'
 import DeleteConfirmationDialog from './DeleteConfirmationDialog'
 import ReceiptDialog from '@/components/dialogs/receipt-dialog/ReceiptDialog'
+import TableFilters from './TableFilters'
+import ExportMonthlyDialog from './ExportMonthlyDialog'
 
 declare module '@tanstack/table-core' {
   interface FilterFns {
@@ -66,19 +71,26 @@ type OrderStatusType = {
 // const Icon = styled('i')({})
 
 const parseDeliveryAddress = (address: string | null | undefined): string => {
-  if (!address) return '-'
+  if (!address || address === 'null' || address === 'undefined') return '-'
 
   try {
     const parsed = JSON.parse(address)
 
-    if (parsed && typeof parsed === 'object' && (parsed.customerName || parsed.customerPhone || parsed.customerNotes)) {
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       const parts: string[] = []
 
       if (parsed.customerName) parts.push(parsed.customerName)
       if (parsed.customerPhone) parts.push(parsed.customerPhone)
       if (parsed.customerNotes) parts.push(`(${parsed.customerNotes})`)
 
-      return parts.join(' | ')
+      if (parts.length > 0) return parts.join(' | ')
+
+      const posParts: string[] = []
+
+      if (parsed.orderType) posParts.push(String(parsed.orderType))
+      if (parsed.tableNumber) posParts.push(`Table ${parsed.tableNumber}`)
+
+      return posParts.length > 0 ? posParts.join(' · ') : '-'
     }
   } catch {
     // not JSON
@@ -148,10 +160,17 @@ const OrderListTable = () => {
   const [orderToDelete, setOrderToDelete] = useState<OrderTypeWithAction | null>(null)
   const [receiptDialogOpen, setReceiptDialogOpen] = useState(false)
   const [receiptOrder, setReceiptOrder] = useState<OrderType | null>(null)
+  const [restaurant, setRestaurant] = useState<RestaurantTypes | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [totalRows, setTotalRows] = useState(0)
   const [refreshKey, setRefreshKey] = useState(0)
+
+  const [filterAnchorEl, setFilterAnchorEl] = useState<null | HTMLElement>(null)
+  const [showDeleted, setShowDeleted] = useState(false)
+  const [exportDialogOpen, setExportDialogOpen] = useState(false)
+  const [exportOrders, setExportOrders] = useState<OrderType[]>([])
+  const [loadingExportOrders, setLoadingExportOrders] = useState(false)
 
   const [pagination, setPagination] = useState<PaginationState>({
     pageIndex: 0,
@@ -162,6 +181,10 @@ const OrderListTable = () => {
     setGlobalFilter(String(value))
     setPagination(prev => ({ ...prev, pageIndex: 0 }))
   }, [])
+
+  useEffect(() => {
+    setPagination(prev => ({ ...prev, pageIndex: 0 }))
+  }, [showDeleted])
 
   useEffect(() => {
     let active = true
@@ -176,7 +199,7 @@ const OrderListTable = () => {
           search: globalFilter,
           page: pagination.pageIndex + 1,
           limit: pagination.pageSize,
-          status: []
+          status: showDeleted ? [] : ['pending', 'placed', 'confirmed', 'out_for_delivery', 'completed', 'cancelled']
         })
 
         if (!active) return
@@ -205,23 +228,21 @@ const OrderListTable = () => {
     return () => {
       active = false
     }
-  }, [session, pagination.pageIndex, pagination.pageSize, globalFilter, refreshKey])
+  }, [session, pagination.pageIndex, pagination.pageSize, globalFilter, refreshKey, showDeleted])
 
   const handleDownloadSelected = (ordersToExport: OrderTypeWithAction[]) => {
     if (ordersToExport.length === 0) return
-    const headers = Object.keys(ordersToExport[0])
 
+    const headers = Object.keys(ordersToExport[0])
     const escapeCSV = (value: unknown): string => {
       if (value == null) return ''
-      const str = String(value)
 
-      return `"${str.replace(/"/g, '""')}"`
+      return `"${String(value).replace(/"/g, '""')}"`
     }
 
     const rows = ordersToExport.map(order =>
       headers.map(header => escapeCSV(order[header as keyof OrderTypeWithAction]))
     )
-
     const csvContent = [headers.join(','), ...rows.map(row => row.join(','))].join('\n')
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
@@ -232,6 +253,81 @@ const OrderListTable = () => {
     link.click()
     URL.revokeObjectURL(url)
   }
+
+  const handleOpenMonthlyExport = async () => {
+    setLoadingExportOrders(true)
+
+    try {
+      const allOrders: OrderType[] = []
+      const limit = 10000
+      let page = 1
+      let total = 0
+
+      do {
+        const result: any = await post(orderEndpoints.getOrders, {
+          search: '',
+          page,
+          limit,
+          status: []
+        })
+        const pageOrders = result?.data?.orders
+
+        if (!Array.isArray(pageOrders)) {
+          throw new Error('Invalid orders response while preparing export')
+        }
+
+        allOrders.push(...pageOrders)
+        total = Number(result.data.total ?? allOrders.length)
+
+        if (!Number.isFinite(total)) {
+          throw new Error('Invalid order count while preparing export')
+        }
+
+        if (pageOrders.length === 0 && allOrders.length < total) {
+          throw new Error('Order export returned an incomplete result')
+        }
+
+        page += 1
+      } while (allOrders.length < total)
+
+      setExportOrders(allOrders)
+      setExportDialogOpen(true)
+    } catch (err: any) {
+      console.error('Failed to load orders for export', err)
+      toast.error(err?.message || 'Failed to load orders for export')
+    } finally {
+      setLoadingExportOrders(false)
+    }
+  }
+
+  // Fetch restaurant info for the receipt header/footer
+  useEffect(() => {
+    const raw = session?.user?.restaurantId
+
+    let restaurantIdValue: unknown = raw
+
+    if (typeof raw === 'string') {
+      try {
+        restaurantIdValue = JSON.parse(raw)
+      } catch {
+        restaurantIdValue = raw
+      }
+    }
+
+    const restaurantId = Number(Array.isArray(restaurantIdValue) ? restaurantIdValue[0] : restaurantIdValue)
+
+    if (!Number.isFinite(restaurantId) || restaurantId <= 0) return
+
+    get(restaurantEndpoints.getRestaurantById(restaurantId))
+      .then((result: any) => {
+        if (result?.status === 'success' && result.data) {
+          setRestaurant(result.data)
+        }
+      })
+      .catch(() => {
+        // Restaurant info is non-critical - receipt falls back to brand defaults
+      })
+  }, [session?.user?.restaurantId])
 
   const handleConfirmDelete = async () => {
     if (!orderToDelete) return
@@ -386,15 +482,17 @@ const OrderListTable = () => {
             >
               <i className='tabler-edit text-textSecondary' />
             </IconButton>
-            <IconButton
-              onClick={() => {
-                setOrderToDelete(row.original)
-                setDeleteDialogOpen(true)
-              }}
-              color='error'
-            >
-              <i className='tabler-trash' />
-            </IconButton>
+            {row.original.status !== 'deleted' && (
+              <IconButton
+                onClick={() => {
+                  setOrderToDelete(row.original)
+                  setDeleteDialogOpen(true)
+                }}
+                color='error'
+              >
+                <i className='tabler-trash' />
+              </IconButton>
+            )}
           </div>
         ),
         enableSorting: false
@@ -440,36 +538,45 @@ const OrderListTable = () => {
               placeholder='Search Order'
               className='max-sm:is-full'
             />
-            {/* <CustomTextField
-              select
-              value=''
-              slotProps={{
-                select: {
-                  displayEmpty: true,
-                  IconComponent: () => (
-                    <i
-                      className='tabler-filter text-textSecondary text-base'
-                      style={{ transform: 'none', transition: 'none' }}
-                    />
-                  )
-                }
-              }}
-            >
-              <TableFilters setData={setFilteredData} tableData={data} />
-            </CustomTextField> */}
             <Button
-              disabled={table.getSelectedRowModel().rows.length === 0}
+              variant={showDeleted ? 'contained' : 'tonal'}
+              color={showDeleted ? 'error' : 'secondary'}
+              startIcon={<i className='tabler-filter' />}
+              className='max-sm:is-full'
+              onClick={e => setFilterAnchorEl(e.currentTarget)}
+            >
+              {showDeleted ? 'Deleted ON' : 'Show Deleted'}
+            </Button>
+            <Menu
+              anchorEl={filterAnchorEl}
+              open={Boolean(filterAnchorEl)}
+              onClose={() => setFilterAnchorEl(null)}
+            >
+              <TableFilters showDeleted={showDeleted} setShowDeleted={setShowDeleted} onClose={() => setFilterAnchorEl(null)} />
+            </Menu>
+            <Button
               color='secondary'
               variant='tonal'
               startIcon={<i className='tabler-upload' />}
               className='max-sm:is-full'
+              onClick={handleOpenMonthlyExport}
+              disabled={loadingExportOrders}
+            >
+              {loadingExportOrders ? 'Loading orders...' : 'Monthly Export'}
+            </Button>
+            <Button
+              color='secondary'
+              variant='outlined'
+              startIcon={<i className='tabler-file-type-csv' />}
+              className='max-sm:is-full'
+              disabled={table.getSelectedRowModel().rows.length === 0}
               onClick={() => {
                 const selectedOrders = table.getSelectedRowModel().rows.map(row => row.original)
 
                 handleDownloadSelected(selectedOrders)
               }}
             >
-              Export
+              Export Selected
             </Button>
             {table.getSelectedRowModel().rows.length > 0 && (
               <Button
@@ -566,6 +673,12 @@ const OrderListTable = () => {
         onSuccess={() => setRefreshKey(k => k + 1)}
       />
 
+      <ExportMonthlyDialog
+        open={exportDialogOpen}
+        onClose={() => setExportDialogOpen(false)}
+        orders={exportOrders}
+      />
+
       <DeleteConfirmationDialog
         open={deleteDialogOpen}
         onClose={() => setDeleteDialogOpen(false)}
@@ -594,10 +707,16 @@ const OrderListTable = () => {
         subtotal={Number((receiptOrder as any)?.subtotal || 0)}
         vatTotal={Number((receiptOrder as any)?.taxAmount || 0)}
         total={Number(receiptOrder?.totalAmount || 0)}
+        grandTotal={Number(receiptOrder?.totalAmount || 0)}
         discountAmount={Number((receiptOrder as any)?.discountAmount || 0)}
         readOnly
         paymentMethod={(receiptOrder as any)?.paymentMethod || 'cash'}
+        orderType={(receiptOrder as any)?.orderType || 'pos'}
+        terminalId={(receiptOrder as any)?.terminalId ?? undefined}
+        receiptNumber={receiptOrder?.id ? String(receiptOrder.id).padStart(6, '0') : undefined}
         customerName={receiptOrder?.customerName || ''}
+        createdAt={(receiptOrder as any)?.createdAt || null}
+        restaurant={restaurant ?? undefined}
       />
     </>
   )

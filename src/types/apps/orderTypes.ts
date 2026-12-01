@@ -7,7 +7,7 @@ export type OrderItemType = {
 
 export type OrderType = {
   id: number
-  status: 'pending' | 'placed' | 'confirmed' | 'out_for_delivery' | 'completed' | 'cancelled'
+  status: 'pending' | 'placed' | 'confirmed' | 'out_for_delivery' | 'completed' | 'cancelled' | 'deleted'
   totalAmount: number
   paymentStatus: 'paid' | 'unpaid' | 'refunded'
   orderType: 'delivery' | 'pickup'
@@ -18,8 +18,11 @@ export type OrderType = {
   taxAmount?: number
   discountAmount?: number
   couponCode?: string | null
+  deliveryCharge?: number
   paymentMethod?: string
   receiptImage?: string
   createdAt?: string
   customerName?: string
+  notes?: string
+  deliveryTime?: string
 }
