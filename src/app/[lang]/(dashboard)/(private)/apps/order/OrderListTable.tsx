@@ -1,10 +1,7 @@
 'use client'
 
 // React Imports
-import { useEffect, useMemo, useState } from 'react'
-
-// Next Imports
-import { useParams } from 'next/navigation'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 
 // MUI Imports
 import Button from '@mui/material/Button'
@@ -25,11 +22,6 @@ import {
   createColumnHelper,
   flexRender,
   getCoreRowModel,
-  getFacetedMinMaxValues,
-  getFacetedRowModel,
-  getFacetedUniqueValues,
-  getFilteredRowModel,
-  getPaginationRowModel,
   getSortedRowModel,
   useReactTable
 } from '@tanstack/react-table'
@@ -100,18 +92,8 @@ const fuzzyFilter: FilterFn<any> = (row, columnId, value, addMeta) => {
   const itemRank = rankItem(row.getValue(columnId), value)
 
   addMeta({ itemRank })
-  
-return itemRank.passed
-}
 
-const searchByIdFilter: FilterFn<any> = (row, columnId, value, addMeta) => {
-  if (columnId !== 'id') return false
-
-  const itemRank = rankItem(row.getValue(columnId), value)
-
-  addMeta({ itemRank })
-  
-return itemRank.passed
+  return itemRank.passed
 }
 
 const DebouncedInput = ({
@@ -161,16 +143,15 @@ const OrderListTable = () => {
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [rowSelection, setRowSelection] = useState({})
   const [data, setData] = useState<OrderType[]>([])
-  const [filteredData, setFilteredData] = useState<OrderType[]>(data)
   const [globalFilter, setGlobalFilter] = useState('')
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [bulkCancelDialogOpen, setBulkCancelDialogOpen] = useState(false)
   const [orderToDelete, setOrderToDelete] = useState<OrderTypeWithAction | null>(null)
   const [receiptDialogOpen, setReceiptDialogOpen] = useState(false)
   const [receiptOrder, setReceiptOrder] = useState<OrderType | null>(null)
-  const [, setLoading] = useState(true)
-  const [, setError] = useState<string | null>(null)
-  const [, setTotalRows] = useState(0)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [totalRows, setTotalRows] = useState(0)
   const [refreshKey, setRefreshKey] = useState(0)
 
   const [pagination, setPagination] = useState<PaginationState>({
@@ -178,15 +159,10 @@ const OrderListTable = () => {
     pageSize: 10
   })
 
-  const { lang: locale } = useParams()
-
-  useEffect(() => {
-    setFilteredData(data)
-  }, [data])
-
-  useEffect(() => {
+  const handleSearchChange = useCallback((value: string | number) => {
+    setGlobalFilter(String(value))
     setPagination(prev => ({ ...prev, pageIndex: 0 }))
-  }, [globalFilter])
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -198,22 +174,22 @@ const OrderListTable = () => {
 
       try {
         const res: any = await post(orderEndpoints.getOrders, {
-          search: '',
-          page: 1,
-          limit: 10000,
+          search: globalFilter,
+          page: pagination.pageIndex + 1,
+          limit: pagination.pageSize,
           status: []
         })
 
         if (!active) return
 
-        setData(res.data.orders)
-        setFilteredData(res.data.orders)
-        setTotalRows(res.data.total)
+        setData(res.data.orders || [])
+        setTotalRows(res.data.total ?? 0)
       } catch (err: any) {
         if (!active) return
 
         console.error(err)
         setError(err?.message || 'Failed to fetch orders')
+        toast.error(err?.message || 'Failed to fetch orders')
         setData([])
         setTotalRows(0)
       } finally {
@@ -230,7 +206,7 @@ const OrderListTable = () => {
     return () => {
       active = false
     }
-  }, [session, refreshKey])
+  }, [session, pagination.pageIndex, pagination.pageSize, globalFilter, refreshKey])
 
   const handleDownloadSelected = (ordersToExport: OrderTypeWithAction[]) => {
     if (ordersToExport.length === 0) return
@@ -265,8 +241,13 @@ return `"${str.replace(/"/g, '""')}"`
 
     try {
       await put(orderEndpoints.updateOrderStatus(deleteId), { status: 'deleted' })
-      setData(prev => prev.filter(order => order.id !== deleteId))
-      setFilteredData(prev => prev.filter(order => order.id !== deleteId))
+
+      if (data.length === 1 && pagination.pageIndex > 0) {
+        setPagination(prev => ({ ...prev, pageIndex: prev.pageIndex - 1 }))
+      } else {
+        setRefreshKey(k => k + 1)
+      }
+
       toast.success('Order deleted')
     } catch (err) {
       console.error('Failed to delete order', err)
@@ -415,28 +396,22 @@ return <Typography>{Array.isArray(orderItems) ? `${orderItems.length} items` : '
         enableSorting: false
       })
     ],
-    [data, filteredData, locale]
+    []
   )
 
   const table = useReactTable({
-    data: filteredData as OrderType[],
+    data,
     columns,
+    rowCount: totalRows,
     autoResetPageIndex: false,
-    filterFns: { fuzzy: fuzzyFilter },
-    state: { pagination, rowSelection, globalFilter },
-    initialState: { pagination: { pageSize: 10 } },
+    state: { pagination, rowSelection },
     enableRowSelection: true,
-    globalFilterFn: searchByIdFilter,
+    filterFns: { fuzzy: fuzzyFilter },
+    manualPagination: true,
     onPaginationChange: setPagination,
     onRowSelectionChange: setRowSelection,
     getCoreRowModel: getCoreRowModel(),
-    onGlobalFilterChange: setGlobalFilter,
-    getFilteredRowModel: getFilteredRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-    getPaginationRowModel: getPaginationRowModel(),
-    getFacetedRowModel: getFacetedRowModel(),
-    getFacetedUniqueValues: getFacetedUniqueValues(),
-    getFacetedMinMaxValues: getFacetedMinMaxValues()
+    getSortedRowModel: getSortedRowModel()
   })
 
   return (
@@ -457,7 +432,7 @@ return <Typography>{Array.isArray(orderItems) ? `${orderItems.length} items` : '
           <div className='flex flex-col sm:flex-row max-sm:is-full items-start sm:items-center gap-4'>
             <DebouncedInput
               value={globalFilter ?? ''}
-              onChange={value => setGlobalFilter(String(value))}
+              onChange={handleSearchChange}
               placeholder='Search Order'
               className='max-sm:is-full'
             />
@@ -539,11 +514,11 @@ return <Typography>{Array.isArray(orderItems) ? `${orderItems.length} items` : '
                 </tr>
               ))}
             </thead>
-            {table.getFilteredRowModel().rows.length === 0 ? (
+            {data.length === 0 ? (
               <tbody>
                 <tr>
                   <td colSpan={table.getVisibleFlatColumns().length} className='text-center'>
-                    No data available
+                    {loading ? 'Loading orders...' : error || 'No data available'}
                   </td>
                 </tr>
               </tbody>
@@ -564,7 +539,7 @@ return <Typography>{Array.isArray(orderItems) ? `${orderItems.length} items` : '
         </div>
         <TablePagination
           component={() => <TablePaginationComponent table={table} />}
-          count={table.getFilteredRowModel().rows.length}
+          count={totalRows}
           rowsPerPage={table.getState().pagination.pageSize}
           page={table.getState().pagination.pageIndex}
           onPageChange={(_, page) => table.setPageIndex(page)}
