@@ -1,10 +1,7 @@
 'use client'
 
 // React Imports
-import { useEffect, useMemo, useState } from 'react'
-
-// Next Imports
-import { useParams } from 'next/navigation'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 
 // MUI Imports
 import Button from '@mui/material/Button'
@@ -26,11 +23,6 @@ import {
   createColumnHelper,
   flexRender,
   getCoreRowModel,
-  getFacetedMinMaxValues,
-  getFacetedRowModel,
-  getFacetedUniqueValues,
-  getFilteredRowModel,
-  getPaginationRowModel,
   getSortedRowModel,
   useReactTable
 } from '@tanstack/react-table'
@@ -93,7 +85,6 @@ const parseDeliveryAddress = (address: string | null | undefined): string => {
 
       if (parts.length > 0) return parts.join(' | ')
 
-      // POS metadata (no real street address) — show a short summary instead of raw JSON
       const posParts: string[] = []
 
       if (parsed.orderType) posParts.push(String(parsed.orderType))
@@ -112,18 +103,8 @@ const fuzzyFilter: FilterFn<any> = (row, columnId, value, addMeta) => {
   const itemRank = rankItem(row.getValue(columnId), value)
 
   addMeta({ itemRank })
-  
-return itemRank.passed
-}
 
-const searchByIdFilter: FilterFn<any> = (row, columnId, value, addMeta) => {
-  if (columnId !== 'id') return false
-
-  const itemRank = rankItem(row.getValue(columnId), value)
-
-  addMeta({ itemRank })
-  
-return itemRank.passed
+  return itemRank.passed
 }
 
 const DebouncedInput = ({
@@ -173,7 +154,6 @@ const OrderListTable = () => {
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [rowSelection, setRowSelection] = useState({})
   const [data, setData] = useState<OrderType[]>([])
-  const [filteredData, setFilteredData] = useState<OrderType[]>(data)
   const [globalFilter, setGlobalFilter] = useState('')
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [bulkCancelDialogOpen, setBulkCancelDialogOpen] = useState(false)
@@ -181,29 +161,30 @@ const OrderListTable = () => {
   const [receiptDialogOpen, setReceiptDialogOpen] = useState(false)
   const [receiptOrder, setReceiptOrder] = useState<OrderType | null>(null)
   const [restaurant, setRestaurant] = useState<RestaurantTypes | null>(null)
-  const [, setLoading] = useState(true)
-  const [, setError] = useState<string | null>(null)
-  const [, setTotalRows] = useState(0)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [totalRows, setTotalRows] = useState(0)
   const [refreshKey, setRefreshKey] = useState(0)
 
   const [filterAnchorEl, setFilterAnchorEl] = useState<null | HTMLElement>(null)
   const [showDeleted, setShowDeleted] = useState(false)
   const [exportDialogOpen, setExportDialogOpen] = useState(false)
+  const [exportOrders, setExportOrders] = useState<OrderType[]>([])
+  const [loadingExportOrders, setLoadingExportOrders] = useState(false)
 
   const [pagination, setPagination] = useState<PaginationState>({
     pageIndex: 0,
     pageSize: 10
   })
 
-  const { lang: locale } = useParams()
-
-  useEffect(() => {
-    setFilteredData(showDeleted ? data : data.filter(o => o.status !== 'deleted'))
-  }, [data, showDeleted])
+  const handleSearchChange = useCallback((value: string | number) => {
+    setGlobalFilter(String(value))
+    setPagination(prev => ({ ...prev, pageIndex: 0 }))
+  }, [])
 
   useEffect(() => {
     setPagination(prev => ({ ...prev, pageIndex: 0 }))
-  }, [globalFilter])
+  }, [showDeleted])
 
   useEffect(() => {
     let active = true
@@ -215,25 +196,22 @@ const OrderListTable = () => {
 
       try {
         const res: any = await post(orderEndpoints.getOrders, {
-          search: '',
-          page: 1,
-          limit: 10000,
-          status: []
+          search: globalFilter,
+          page: pagination.pageIndex + 1,
+          limit: pagination.pageSize,
+          status: showDeleted ? [] : ['pending', 'placed', 'confirmed', 'out_for_delivery', 'completed', 'cancelled']
         })
 
         if (!active) return
 
-        console.log('Orders API response:', res)
-        const orders = res?.data?.orders ?? res?.data ?? []
-
-        setData(orders)
-        setFilteredData(orders)
-        setTotalRows(res?.data?.total ?? orders.length)
+        setData(res.data.orders || [])
+        setTotalRows(res.data.total ?? 0)
       } catch (err: any) {
         if (!active) return
 
         console.error(err)
         setError(err?.message || 'Failed to fetch orders')
+        toast.error(err?.message || 'Failed to fetch orders')
         setData([])
         setTotalRows(0)
       } finally {
@@ -250,27 +228,98 @@ const OrderListTable = () => {
     return () => {
       active = false
     }
-  }, [session, refreshKey])
+  }, [session, pagination.pageIndex, pagination.pageSize, globalFilter, refreshKey, showDeleted])
+
+  const handleDownloadSelected = (ordersToExport: OrderTypeWithAction[]) => {
+    if (ordersToExport.length === 0) return
+
+    const headers = Object.keys(ordersToExport[0])
+
+    const escapeCSV = (value: unknown): string => {
+      if (value == null) return ''
+
+      return `"${String(value).replace(/"/g, '""')}"`
+    }
+
+    const rows = ordersToExport.map(order =>
+      headers.map(header => escapeCSV(order[header as keyof OrderTypeWithAction]))
+    )
+
+    const csvContent = [headers.join(','), ...rows.map(row => row.join(','))].join('\n')
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+
+    link.href = url
+    link.download = 'orders-export.csv'
+    link.click()
+    URL.revokeObjectURL(url)
+  }
+
+  const handleOpenMonthlyExport = async () => {
+    setLoadingExportOrders(true)
+
+    try {
+      const allOrders: OrderType[] = []
+      const limit = 10000
+      let page = 1
+      let total = 0
+
+      do {
+        const result: any = await post(orderEndpoints.getOrders, {
+          search: '',
+          page,
+          limit,
+          status: []
+        })
+
+        const pageOrders = result?.data?.orders
+
+        if (!Array.isArray(pageOrders)) {
+          throw new Error('Invalid orders response while preparing export')
+        }
+
+        allOrders.push(...pageOrders)
+        total = Number(result.data.total ?? allOrders.length)
+
+        if (!Number.isFinite(total)) {
+          throw new Error('Invalid order count while preparing export')
+        }
+
+        if (pageOrders.length === 0 && allOrders.length < total) {
+          throw new Error('Order export returned an incomplete result')
+        }
+
+        page += 1
+      } while (allOrders.length < total)
+
+      setExportOrders(allOrders)
+      setExportDialogOpen(true)
+    } catch (err: any) {
+      console.error('Failed to load orders for export', err)
+      toast.error(err?.message || 'Failed to load orders for export')
+    } finally {
+      setLoadingExportOrders(false)
+    }
+  }
 
   // Fetch restaurant info for the receipt header/footer
   useEffect(() => {
     const raw = session?.user?.restaurantId
 
-    let restaurantId: number | null = null
+    let restaurantIdValue: unknown = raw
 
     if (typeof raw === 'string') {
       try {
-        restaurantId = JSON.parse(raw)[0] ?? null
+        restaurantIdValue = JSON.parse(raw)
       } catch {
-        restaurantId = null
+        restaurantIdValue = raw
       }
-    } else if (Array.isArray(raw)) {
-      restaurantId = raw[0] ?? null
-    } else if (raw != null) {
-      restaurantId = Number(raw) || null
     }
 
-    if (restaurantId == null) return
+    const restaurantId = Number(Array.isArray(restaurantIdValue) ? restaurantIdValue[0] : restaurantIdValue)
+
+    if (!Number.isFinite(restaurantId) || restaurantId <= 0) return
 
     get(restaurantEndpoints.getRestaurantById(restaurantId))
       .then((result: any) => {
@@ -289,8 +338,13 @@ const OrderListTable = () => {
 
     try {
       await put(orderEndpoints.updateOrderStatus(deleteId), { status: 'deleted' })
-      setData(prev => prev.filter(order => order.id !== deleteId))
-      setFilteredData(prev => prev.filter(order => order.id !== deleteId))
+
+      if (data.length === 1 && pagination.pageIndex > 0) {
+        setPagination(prev => ({ ...prev, pageIndex: prev.pageIndex - 1 }))
+      } else {
+        setRefreshKey(k => k + 1)
+      }
+
       toast.success('Order deleted')
     } catch (err) {
       console.error('Failed to delete order', err)
@@ -305,7 +359,10 @@ const OrderListTable = () => {
     const selectedIds = table.getSelectedRowModel().rows.map(row => row.original.id)
 
     try {
-      const result = await post(orderEndpoints.bulkCancelOrder, { ids: selectedIds }) as { status: string; message?: string }
+      const result = (await post(orderEndpoints.bulkCancelOrder, { ids: selectedIds })) as {
+        status: string
+        message?: string
+      }
 
       if (result.status === 'success') {
         toast.success(result?.message || 'Orders deleted successfully.')
@@ -372,6 +429,10 @@ const OrderListTable = () => {
         header: 'Total Amount',
         cell: ({ row }) => <Typography>€{row.original.totalAmount}</Typography>
       }),
+      columnHelper.accessor('couponCode', {
+        header: 'Coupon',
+        cell: ({ row }) => <Typography>{row.original.couponCode || '-'}</Typography>
+      }),
       columnHelper.accessor('paymentStatus', {
         header: 'Payment Status',
         cell: ({ row }) => (
@@ -401,8 +462,7 @@ const OrderListTable = () => {
         cell: ({ row }) => {
           const orderItems = row.original.orderItems ?? row.original.items ?? []
 
-          
-return <Typography>{Array.isArray(orderItems) ? `${orderItems.length} items` : '0 items'}</Typography>
+          return <Typography>{Array.isArray(orderItems) ? `${orderItems.length} items` : '0 items'}</Typography>
         }
       }),
       columnHelper.accessor('action', {
@@ -441,28 +501,22 @@ return <Typography>{Array.isArray(orderItems) ? `${orderItems.length} items` : '
         enableSorting: false
       })
     ],
-    [data, filteredData, locale]
+    []
   )
 
   const table = useReactTable({
-    data: filteredData as OrderType[],
+    data,
     columns,
+    rowCount: totalRows,
     autoResetPageIndex: false,
-    filterFns: { fuzzy: fuzzyFilter },
-    state: { pagination, rowSelection, globalFilter },
-    initialState: { pagination: { pageSize: 10 } },
+    state: { pagination, rowSelection },
     enableRowSelection: true,
-    globalFilterFn: searchByIdFilter,
+    filterFns: { fuzzy: fuzzyFilter },
+    manualPagination: true,
     onPaginationChange: setPagination,
     onRowSelectionChange: setRowSelection,
     getCoreRowModel: getCoreRowModel(),
-    onGlobalFilterChange: setGlobalFilter,
-    getFilteredRowModel: getFilteredRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-    getPaginationRowModel: getPaginationRowModel(),
-    getFacetedRowModel: getFacetedRowModel(),
-    getFacetedUniqueValues: getFacetedUniqueValues(),
-    getFacetedMinMaxValues: getFacetedMinMaxValues()
+    getSortedRowModel: getSortedRowModel()
   })
 
   return (
@@ -483,7 +537,7 @@ return <Typography>{Array.isArray(orderItems) ? `${orderItems.length} items` : '
           <div className='flex flex-col sm:flex-row max-sm:is-full items-start sm:items-center gap-4'>
             <DebouncedInput
               value={globalFilter ?? ''}
-              onChange={value => setGlobalFilter(String(value))}
+              onChange={handleSearchChange}
               placeholder='Search Order'
               className='max-sm:is-full'
             />
@@ -496,21 +550,36 @@ return <Typography>{Array.isArray(orderItems) ? `${orderItems.length} items` : '
             >
               {showDeleted ? 'Deleted ON' : 'Show Deleted'}
             </Button>
-            <Menu
-              anchorEl={filterAnchorEl}
-              open={Boolean(filterAnchorEl)}
-              onClose={() => setFilterAnchorEl(null)}
-            >
-              <TableFilters showDeleted={showDeleted} setShowDeleted={setShowDeleted} onClose={() => setFilterAnchorEl(null)} />
+            <Menu anchorEl={filterAnchorEl} open={Boolean(filterAnchorEl)} onClose={() => setFilterAnchorEl(null)}>
+              <TableFilters
+                showDeleted={showDeleted}
+                setShowDeleted={setShowDeleted}
+                onClose={() => setFilterAnchorEl(null)}
+              />
             </Menu>
             <Button
               color='secondary'
               variant='tonal'
               startIcon={<i className='tabler-upload' />}
               className='max-sm:is-full'
-              onClick={() => setExportDialogOpen(true)}
+              onClick={handleOpenMonthlyExport}
+              disabled={loadingExportOrders}
             >
-              Export
+              {loadingExportOrders ? 'Loading orders...' : 'Monthly Export'}
+            </Button>
+            <Button
+              color='secondary'
+              variant='outlined'
+              startIcon={<i className='tabler-file-type-csv' />}
+              className='max-sm:is-full'
+              disabled={table.getSelectedRowModel().rows.length === 0}
+              onClick={() => {
+                const selectedOrders = table.getSelectedRowModel().rows.map(row => row.original)
+
+                handleDownloadSelected(selectedOrders)
+              }}
+            >
+              Export Selected
             </Button>
             {table.getSelectedRowModel().rows.length > 0 && (
               <Button
@@ -559,32 +628,30 @@ return <Typography>{Array.isArray(orderItems) ? `${orderItems.length} items` : '
                 </tr>
               ))}
             </thead>
-            {table.getFilteredRowModel().rows.length === 0 ? (
+            {data.length === 0 ? (
               <tbody>
                 <tr>
                   <td colSpan={table.getVisibleFlatColumns().length} className='text-center'>
-                    No data available
+                    {loading ? 'Loading orders...' : error || 'No data available'}
                   </td>
                 </tr>
               </tbody>
             ) : (
               <tbody>
-                {table
-                  .getRowModel().rows
-                  .map(row => (
-                    <tr key={row.id} className={classnames({ selected: row.getIsSelected() })}>
-                      {row.getVisibleCells().map(cell => (
-                        <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>
-                      ))}
-                    </tr>
-                  ))}
+                {table.getRowModel().rows.map(row => (
+                  <tr key={row.id} className={classnames({ selected: row.getIsSelected() })}>
+                    {row.getVisibleCells().map(cell => (
+                      <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>
+                    ))}
+                  </tr>
+                ))}
               </tbody>
             )}
           </table>
         </div>
         <TablePagination
           component={() => <TablePaginationComponent table={table} />}
-          count={table.getFilteredRowModel().rows.length}
+          count={totalRows}
           rowsPerPage={table.getState().pagination.pageSize}
           page={table.getState().pagination.pageIndex}
           onPageChange={(_, page) => table.setPageIndex(page)}
@@ -609,11 +676,7 @@ return <Typography>{Array.isArray(orderItems) ? `${orderItems.length} items` : '
         onSuccess={() => setRefreshKey(k => k + 1)}
       />
 
-      <ExportMonthlyDialog
-        open={exportDialogOpen}
-        onClose={() => setExportDialogOpen(false)}
-        orders={data}
-      />
+      <ExportMonthlyDialog open={exportDialogOpen} onClose={() => setExportDialogOpen(false)} orders={exportOrders} />
 
       <DeleteConfirmationDialog
         open={deleteDialogOpen}

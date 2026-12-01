@@ -17,6 +17,7 @@ export type OrderType = {
   subtotal?: number
   taxAmount?: number
   discountAmount?: number
+  couponCode?: string | null
   deliveryCharge?: number
   paymentMethod?: string
   receiptImage?: string
