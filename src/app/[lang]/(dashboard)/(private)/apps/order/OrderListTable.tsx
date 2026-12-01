@@ -362,6 +362,7 @@ const OrderListTable = () => {
         header: 'Order Items',
         cell: ({ row }) => {
           const orderItems = row.original.orderItems ?? row.original.items ?? []
+
           return <Typography>{Array.isArray(orderItems) ? `${orderItems.length} items` : '0 items'}</Typography>
         }
       }),
