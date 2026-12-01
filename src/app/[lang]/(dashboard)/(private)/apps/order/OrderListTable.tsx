@@ -234,6 +234,7 @@ const OrderListTable = () => {
     if (ordersToExport.length === 0) return
 
     const headers = Object.keys(ordersToExport[0])
+
     const escapeCSV = (value: unknown): string => {
       if (value == null) return ''
 
@@ -243,6 +244,7 @@ const OrderListTable = () => {
     const rows = ordersToExport.map(order =>
       headers.map(header => escapeCSV(order[header as keyof OrderTypeWithAction]))
     )
+
     const csvContent = [headers.join(','), ...rows.map(row => row.join(','))].join('\n')
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
@@ -270,6 +272,7 @@ const OrderListTable = () => {
           limit,
           status: []
         })
+
         const pageOrders = result?.data?.orders
 
         if (!Array.isArray(pageOrders)) {
@@ -547,12 +550,12 @@ const OrderListTable = () => {
             >
               {showDeleted ? 'Deleted ON' : 'Show Deleted'}
             </Button>
-            <Menu
-              anchorEl={filterAnchorEl}
-              open={Boolean(filterAnchorEl)}
-              onClose={() => setFilterAnchorEl(null)}
-            >
-              <TableFilters showDeleted={showDeleted} setShowDeleted={setShowDeleted} onClose={() => setFilterAnchorEl(null)} />
+            <Menu anchorEl={filterAnchorEl} open={Boolean(filterAnchorEl)} onClose={() => setFilterAnchorEl(null)}>
+              <TableFilters
+                showDeleted={showDeleted}
+                setShowDeleted={setShowDeleted}
+                onClose={() => setFilterAnchorEl(null)}
+              />
             </Menu>
             <Button
               color='secondary'
@@ -673,11 +676,7 @@ const OrderListTable = () => {
         onSuccess={() => setRefreshKey(k => k + 1)}
       />
 
-      <ExportMonthlyDialog
-        open={exportDialogOpen}
-        onClose={() => setExportDialogOpen(false)}
-        orders={exportOrders}
-      />
+      <ExportMonthlyDialog open={exportDialogOpen} onClose={() => setExportDialogOpen(false)} orders={exportOrders} />
 
       <DeleteConfirmationDialog
         open={deleteDialogOpen}
