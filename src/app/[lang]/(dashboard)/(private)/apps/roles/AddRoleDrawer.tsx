@@ -110,7 +110,7 @@ const RoleDrawer = (props: Props) => {
       id: roleToEdit?.id ?? 0,
       roleName: roleToEdit?.roleName ?? '',
       status: roleToEdit?.status ?? 'active',
-      permissions: roleToEdit?.permissions ?? initialPermissions
+      permissions: roleToEdit ? { ...initialPermissions, ...roleToEdit.permissions } : initialPermissions
     },
     validationSchema,
     enableReinitialize: true,
