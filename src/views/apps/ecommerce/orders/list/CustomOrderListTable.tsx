@@ -40,6 +40,10 @@ import type { OrderType } from '@/types/apps/ecommerceTypes'
 import type { Locale } from '@configs/i18n'
 import type { ThemeColor } from '@core/types'
 
+// Coupon Imports
+import { couponEndpoints } from '@/services/endpoints/coupon'
+import { post } from '@/services/apiService'
+
 // Component Imports
 import TablePaginationComponent from '@components/TablePaginationComponent'
 import CustomTextField from '@core/components/mui/TextField'
@@ -85,7 +89,26 @@ export const statusChipColor: { [key: string]: StatusChipColorType } = {
 
 type ECommerceOrderTypeWithAction = OrderType & {
   action?: string
+  couponCode?: string | null
 }
+
+// States for coupon filter
+const [couponFilter, setCouponFilter] = useState<string>('')
+const [couponCodes, setCouponCodes] = useState<string[]>([])
+
+useEffect(() => {
+  const fetchCouponCodes = async () => {
+    try {
+      const result: any = await post(couponEndpoints.getCoupons, {})
+      if (result?.data) {
+        setCouponCodes(result.data.map((coupon: any) => coupon.code))
+      }
+    } catch (error) {
+      console.error('Failed to fetch coupon codes:', error)
+    }
+  }
+  fetchCouponCodes()
+}, [])
 
 const fuzzyFilter: FilterFn<any> = (row, columnId, value, addMeta) => {
   // Rank the item
@@ -277,6 +300,23 @@ return (
         cell: ({ row }) => <Typography className='font-medium'>{`$${row.original.spent.toFixed(2)}`}</Typography>
       }),
 
+      columnHelper.accessor('couponCode', {
+        header: 'Coupon',
+        cell: ({ row }) => {
+          const couponCode = row.original.couponCode
+          if (!couponCode) {
+            return <Typography color='text.secondary'>-</Typography>
+          }
+          return (
+            <Chip
+              label={couponCode}
+              variant='outlined'
+              size='small'
+            />
+          )
+        }
+      }),
+
       // columnHelper.accessor('method', {
       //   header: 'Method',
       //   cell: ({ row }) => (
@@ -381,6 +421,29 @@ return (
           placeholder='Search Order'
           className='sm:is-auto'
         />
+        <div className='flex items-center max-sm:flex-col gap-2 max-sm:is-full is-auto'>
+          <label htmlFor='coupon-filter' className='text-sm text-textSecondary mr-2'>
+            Coupon Code
+          </label>
+          <CustomTextField
+            select
+            id='coupon-filter'
+            value={couponFilter ?? ''}
+            onChange={e => setCouponFilter(e.target.value)}
+            className='is-[180px]'
+          >
+            <MenuItem value=''>All</MenuItem>
+            {couponCodes.length > 0 ? (
+              couponCodes.map(code => (
+                <MenuItem key={code} value={code}>
+                  {code}
+                </MenuItem>
+              ))
+            ) : (
+              <MenuItem disabled>No coupons available</MenuItem>
+            )}
+          </CustomTextField>
+        </div>
         <div className='flex items-center max-sm:flex-col gap-4 max-sm:is-full is-auto'>
           <CustomTextField
             select
