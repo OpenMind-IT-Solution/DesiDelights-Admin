@@ -40,6 +40,10 @@ import type { OrderType } from '@/types/apps/ecommerceTypes'
 import type { Locale } from '@configs/i18n'
 import type { ThemeColor } from '@core/types'
 
+// Coupon Imports
+import { couponEndpoints } from '@/services/endpoints/coupon'
+import { post } from '@/services/apiService'
+
 // Component Imports
 import TablePaginationComponent from '@components/TablePaginationComponent'
 import CustomTextField from '@core/components/mui/TextField'
@@ -85,6 +89,7 @@ export const statusChipColor: { [key: string]: StatusChipColorType } = {
 
 type ECommerceOrderTypeWithAction = OrderType & {
   action?: string
+  couponCode?: string | null
 }
 
 const fuzzyFilter: FilterFn<any> = (row, columnId, value, addMeta) => {
@@ -137,9 +142,30 @@ const OrderListTable = ({ orderData }: { orderData?: OrderType[] }) => {
   const [rowSelection, setRowSelection] = useState({})
   const [data, setData] = useState(...[orderData])
   const [globalFilter, setGlobalFilter] = useState('')
+  const [couponFilter, setCouponFilter] = useState<string>('')
+  const [couponCodes, setCouponCodes] = useState<string[]>([])
 
   // Hooks
   const { lang: locale } = useParams()
+
+  // Fetch the available coupon codes for the filter dropdown
+  useEffect(() => {
+    const fetchCouponCodes = async () => {
+      try {
+        const result: any = await post(couponEndpoints.getCoupons, { page: 1, limit: 1000 })
+
+        if (result?.status === 'success') {
+          const coupons = result.data?.coupons || result.data || []
+
+          setCouponCodes(coupons.map((coupon: any) => coupon.code))
+        }
+      } catch (error) {
+        console.error('Failed to fetch coupon codes:', error)
+      }
+    }
+
+    fetchCouponCodes()
+  }, [])
 
   // Export Selected Users Handler
   const handleDownloadSelected = (
@@ -277,6 +303,25 @@ return (
         cell: ({ row }) => <Typography className='font-medium'>{`$${row.original.spent.toFixed(2)}`}</Typography>
       }),
 
+      columnHelper.accessor('couponCode', {
+        header: 'Coupon',
+        cell: ({ row }) => {
+          const couponCode = row.original.couponCode
+
+          if (!couponCode) {
+            return <Typography color='text.secondary'>-</Typography>
+          }
+
+          return (
+            <Chip
+              label={couponCode}
+              variant='outlined'
+              size='small'
+            />
+          )
+        }
+      }),
+
       // columnHelper.accessor('method', {
       //   header: 'Method',
       //   cell: ({ row }) => (
@@ -343,8 +388,16 @@ return (
     [data]
   )
 
+  const filteredData = useMemo(
+    () =>
+      couponFilter
+        ? (data ?? []).filter(order => (order as ECommerceOrderTypeWithAction).couponCode === couponFilter)
+        : data ?? [],
+    [couponFilter, data]
+  )
+
   const table = useReactTable({
-    data: data as OrderType[],
+    data: filteredData as OrderType[],
     columns,
     filterFns: {
       fuzzy: fuzzyFilter
@@ -381,6 +434,29 @@ return (
           placeholder='Search Order'
           className='sm:is-auto'
         />
+        <div className='flex items-center max-sm:flex-col gap-2 max-sm:is-full is-auto'>
+          <label htmlFor='coupon-filter' className='text-sm text-textSecondary mr-2'>
+            Coupon Code
+          </label>
+          <CustomTextField
+            select
+            id='coupon-filter'
+            value={couponFilter ?? ''}
+            onChange={e => setCouponFilter(e.target.value)}
+            className='is-[180px]'
+          >
+            <MenuItem value=''>All</MenuItem>
+            {couponCodes.length > 0 ? (
+              couponCodes.map(code => (
+                <MenuItem key={code} value={code}>
+                  {code}
+                </MenuItem>
+              ))
+            ) : (
+              <MenuItem disabled>No coupons available</MenuItem>
+            )}
+          </CustomTextField>
+        </div>
         <div className='flex items-center max-sm:flex-col gap-4 max-sm:is-full is-auto'>
           <CustomTextField
             select

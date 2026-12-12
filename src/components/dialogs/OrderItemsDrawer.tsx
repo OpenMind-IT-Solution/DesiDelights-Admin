@@ -27,13 +27,17 @@ import {
   DialogActions,
   InputLabel,
   Box,
-  Grid
+  Grid,
+  Chip,
+  type SelectChangeEvent
 } from '@mui/material'
 
 import type { OrderType } from '@/types/apps/orderTypes'
 import { get, post, put } from '@/services/apiService'
 import { menuEndpoints } from '@/services/endpoints/menu'
 import { orderEndpoints } from '@/services/endpoints/order'
+import { couponEndpoints } from '@/services/endpoints/coupon'
+import { posEndpoints } from '@/services/endpoints/pos'
 
 const TAX_RATE = 0.12
 
@@ -70,10 +74,22 @@ const OrderItemsDrawer: FC<OrderItemsDrawerProps> = ({ open, onClose, order, onS
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [saving, setSaving] = useState(false)
 
+  // Coupon state
+  const [couponCode, setCouponCode] = useState<string>('')
+  const [discountAmount, setDiscountAmount] = useState(0)
+  const [discountType, setDiscountType] = useState<string>('')
+  const [discountValue, setDiscountValue] = useState(0)
+  const [couponError, setCouponError] = useState('')
+  const [couponLoading, setCouponLoading] = useState(false)
+  const [availableCoupons, setAvailableCoupons] = useState<any[]>([])
+
   const selectedMenuItem = menuOptions.find(m => m.id === newMenuItemId)
   const subtotal = items.reduce((s, it) => s + it.price * it.quantity, 0)
   const vatAmount = subtotal * TAX_RATE
-  const grandTotal = subtotal + vatAmount
+
+  // Apply coupon discount
+  const discount = discountAmount > 0 ? discountAmount : 0
+  const grandTotal = subtotal + vatAmount - discount
 
   // Fetch actual order items from backend when drawer opens
   useEffect(() => {
@@ -165,6 +181,98 @@ const OrderItemsDrawer: FC<OrderItemsDrawerProps> = ({ open, onClose, order, onS
     fetchMenu()
   }, [menuOptions.length])
 
+  // Fetch available coupons when drawer opens
+  useEffect(() => {
+    if (!open || !order?.id) return
+
+    const fetchCoupons = async () => {
+      setCouponLoading(true)
+      setCouponError('')
+
+      try {
+        const result: any = await post(couponEndpoints.getCoupons, {
+          page: 1,
+          limit: 1000,
+          status: true
+        })
+
+        if (result?.status === 'success') {
+          const allCoupons = result.data?.coupons || []
+
+          // Filter for admin-eligible coupons that are active and not at usage limit
+          const eligibleCoupons = allCoupons.filter((c: any) => {
+            const isAdminEligible = c.isAdminEligible !== false
+            const isActive = c.status !== false
+            const isWithinDateRange = new Date(c.startDate) <= new Date() && new Date(c.expiryDate) >= new Date()
+            const hasUsageLimit = c.maxUsage !== null && c.usageCount >= c.maxUsage
+
+            return isAdminEligible && isActive && isWithinDateRange && !hasUsageLimit
+          })
+
+          setAvailableCoupons(eligibleCoupons)
+
+          // Pre-select the order's current coupon if it exists
+          if (order.couponCode) {
+            setCouponCode(order.couponCode)
+          }
+        }
+      } catch (err: any) {
+        console.error('Failed to fetch coupons', err)
+      } finally {
+        setCouponLoading(false)
+      }
+    }
+
+    fetchCoupons()
+  }, [open, order?.id, order?.couponCode])
+
+  // Re-validate the selected coupon whenever the order subtotal changes
+  useEffect(() => {
+    if (!open || !couponCode) return
+
+    let active = true
+
+    const validateCoupon = async () => {
+      setCouponLoading(true)
+      setCouponError('')
+
+      try {
+        const result: any = await post(posEndpoints.validateCoupon, {
+          couponCode,
+          subtotal
+        })
+
+        if (!active) return
+
+        if (result.status === 'success') {
+          setDiscountAmount(Number(result.data.discountAmount) || 0)
+          setDiscountType(result.data.discountType ?? '')
+          setDiscountValue(Number(result.data.discountValue) || 0)
+        } else {
+          setDiscountAmount(0)
+          setDiscountType('')
+          setDiscountValue(0)
+          setCouponError(result.message || 'Invalid coupon')
+        }
+      } catch (err: any) {
+        if (!active) return
+
+        setDiscountAmount(0)
+        setDiscountType('')
+        setDiscountValue(0)
+        setCouponError(err?.message || 'Failed to validate coupon')
+      } finally {
+        if (active) setCouponLoading(false)
+      }
+    }
+
+    validateCoupon()
+
+    return () => {
+      active = false
+    }
+  }, [open, couponCode, subtotal])
+
   const handleIncrease = (rowId: number) =>
     setItems(prev => prev.map(it => it.rowId === rowId ? { ...it, quantity: it.quantity + 1 } : it))
 
@@ -173,6 +281,25 @@ const OrderItemsDrawer: FC<OrderItemsDrawerProps> = ({ open, onClose, order, onS
 
   const handleDelete = (rowId: number) =>
     setItems(prev => prev.filter(it => it.rowId !== rowId))
+
+  const removeCoupon = () => {
+    setCouponCode('')
+    setDiscountAmount(0)
+    setDiscountType('')
+    setDiscountValue(0)
+    setCouponError('')
+  }
+
+  // Handle coupon dropdown selection
+  const handleCouponChange = (e: SelectChangeEvent) => {
+    const code = e.target.value as string
+
+    if (code) {
+      setCouponCode(code)
+    } else {
+      removeCoupon()
+    }
+  }
 
   const handleAddItem = () => {
     if (!selectedMenuItem) return
@@ -203,6 +330,8 @@ const OrderItemsDrawer: FC<OrderItemsDrawerProps> = ({ open, onClose, order, onS
         totalAmount: grandTotal,
         subtotal,
         taxAmount: vatAmount,
+        couponCode: couponCode || undefined,
+        discountAmount: discountAmount,
         items: items.map(it => ({
           menuItemId: it.menuItemId,
           quantity: it.quantity,
@@ -334,6 +463,55 @@ const OrderItemsDrawer: FC<OrderItemsDrawerProps> = ({ open, onClose, order, onS
               />
             </Box>
           )}
+
+          {/* ── Coupon ── */}
+          <Box sx={{ mt: 3 }}>
+            <Typography
+              variant='subtitle2'
+              sx={{ fontWeight: 600, mb: 2, color: 'text.secondary', letterSpacing: 0.5, textTransform: 'uppercase', fontSize: 11 }}
+            >
+              Coupon
+            </Typography>
+            <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+              <FormControl fullWidth size='small'>
+                <InputLabel>Coupon Code</InputLabel>
+                <Select
+                  label='Coupon Code'
+                  value={couponCode}
+                  onChange={handleCouponChange}
+                  disabled={couponLoading}
+                >
+                  <MenuItem value=''>No coupon</MenuItem>
+                  {availableCoupons.map((c: any) => (
+                    <MenuItem key={c.id ?? c.code} value={c.code}>
+                      {c.code} — {c.type === 'percentage' ? `${c.discount}%` : `€${c.discount}`}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+              {couponCode && (
+                <Button size='small' color='error' variant='tonal' onClick={removeCoupon} sx={{ flexShrink: 0 }}>
+                  Remove
+                </Button>
+              )}
+            </Box>
+            {couponLoading && <CircularProgress size={16} sx={{ display: 'block', mt: 1 }} />}
+            {couponError && (
+              <Typography variant='caption' color='error' sx={{ display: 'block', mt: 1 }}>
+                {couponError}
+              </Typography>
+            )}
+            {couponCode && !couponError && !couponLoading && (
+              <Chip
+                size='small'
+                color='success'
+                variant='outlined'
+                label={`${couponCode} applied`}
+                onDelete={removeCoupon}
+                sx={{ mt: 1 }}
+              />
+            )}
+          </Box>
 
           <Divider sx={{ my: 4 }} />
 
@@ -554,6 +732,19 @@ const OrderItemsDrawer: FC<OrderItemsDrawerProps> = ({ open, onClose, order, onS
                   <Typography variant='body2' color='text.secondary'>VAT ({(TAX_RATE * 100).toFixed(0)}%)</Typography>
                   <Typography variant='body2'>€{vatAmount.toFixed(2)}</Typography>
                 </Box>
+                {/* Coupon discount line */}
+                {discountAmount > 0 && (
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1, px: 1 }}>
+                    <Typography variant='body2' color='text.secondary' sx={{ mr: 1 }}>
+                      -€{discountAmount.toFixed(2)} {discountType === 'percentage' ? '% discount' : ''}
+                    </Typography>
+                    {discountType && (
+                      <Typography variant='body2' color='success.main' sx={{ ml: 1 }}>
+                        {discountType === 'percentage' ? '(' : ''}-€{discountValue}{discountType === 'percentage' ? '%)' : ''}
+                      </Typography>
+                    )}
+                  </Box>
+                )}
                 <Divider sx={{ mb: 1.5, borderColor: 'divider' }} />
                 <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <Typography variant='subtitle2' fontWeight={700}>Grand Total</Typography>
