@@ -92,24 +92,6 @@ type ECommerceOrderTypeWithAction = OrderType & {
   couponCode?: string | null
 }
 
-// States for coupon filter
-const [couponFilter, setCouponFilter] = useState<string>('')
-const [couponCodes, setCouponCodes] = useState<string[]>([])
-
-useEffect(() => {
-  const fetchCouponCodes = async () => {
-    try {
-      const result: any = await post(couponEndpoints.getCoupons, {})
-      if (result?.data) {
-        setCouponCodes(result.data.map((coupon: any) => coupon.code))
-      }
-    } catch (error) {
-      console.error('Failed to fetch coupon codes:', error)
-    }
-  }
-  fetchCouponCodes()
-}, [])
-
 const fuzzyFilter: FilterFn<any> = (row, columnId, value, addMeta) => {
   // Rank the item
   const itemRank = rankItem(row.getValue(columnId), value)
@@ -160,9 +142,30 @@ const OrderListTable = ({ orderData }: { orderData?: OrderType[] }) => {
   const [rowSelection, setRowSelection] = useState({})
   const [data, setData] = useState(...[orderData])
   const [globalFilter, setGlobalFilter] = useState('')
+  const [couponFilter, setCouponFilter] = useState<string>('')
+  const [couponCodes, setCouponCodes] = useState<string[]>([])
 
   // Hooks
   const { lang: locale } = useParams()
+
+  // Fetch the available coupon codes for the filter dropdown
+  useEffect(() => {
+    const fetchCouponCodes = async () => {
+      try {
+        const result: any = await post(couponEndpoints.getCoupons, { page: 1, limit: 1000 })
+
+        if (result?.status === 'success') {
+          const coupons = result.data?.coupons || result.data || []
+
+          setCouponCodes(coupons.map((coupon: any) => coupon.code))
+        }
+      } catch (error) {
+        console.error('Failed to fetch coupon codes:', error)
+      }
+    }
+
+    fetchCouponCodes()
+  }, [])
 
   // Export Selected Users Handler
   const handleDownloadSelected = (
@@ -304,9 +307,11 @@ return (
         header: 'Coupon',
         cell: ({ row }) => {
           const couponCode = row.original.couponCode
+
           if (!couponCode) {
             return <Typography color='text.secondary'>-</Typography>
           }
+
           return (
             <Chip
               label={couponCode}
@@ -383,8 +388,16 @@ return (
     [data]
   )
 
+  const filteredData = useMemo(
+    () =>
+      couponFilter
+        ? (data ?? []).filter(order => (order as ECommerceOrderTypeWithAction).couponCode === couponFilter)
+        : data ?? [],
+    [couponFilter, data]
+  )
+
   const table = useReactTable({
-    data: data as OrderType[],
+    data: filteredData as OrderType[],
     columns,
     filterFns: {
       fuzzy: fuzzyFilter
