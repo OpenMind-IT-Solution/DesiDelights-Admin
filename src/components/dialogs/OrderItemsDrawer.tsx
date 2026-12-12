@@ -28,7 +28,8 @@ import {
   InputLabel,
   Box,
   Grid,
-  Chip
+  Chip,
+  type SelectChangeEvent
 } from '@mui/material'
 
 import type { OrderType } from '@/types/apps/orderTypes'
@@ -85,6 +86,7 @@ const OrderItemsDrawer: FC<OrderItemsDrawerProps> = ({ open, onClose, order, onS
   const selectedMenuItem = menuOptions.find(m => m.id === newMenuItemId)
   const subtotal = items.reduce((s, it) => s + it.price * it.quantity, 0)
   const vatAmount = subtotal * TAX_RATE
+
   // Apply coupon discount
   const discount = discountAmount > 0 ? discountAmount : 0
   const grandTotal = subtotal + vatAmount - discount
@@ -195,25 +197,23 @@ const OrderItemsDrawer: FC<OrderItemsDrawerProps> = ({ open, onClose, order, onS
         })
 
         if (result?.status === 'success') {
-          const allCoupons = result.data.coupons || []
+          const allCoupons = result.data?.coupons || []
+
           // Filter for admin-eligible coupons that are active and not at usage limit
           const eligibleCoupons = allCoupons.filter((c: any) => {
             const isAdminEligible = c.isAdminEligible !== false
             const isActive = c.status !== false
             const isWithinDateRange = new Date(c.startDate) <= new Date() && new Date(c.expiryDate) >= new Date()
             const hasUsageLimit = c.maxUsage !== null && c.usageCount >= c.maxUsage
+
             return isAdminEligible && isActive && isWithinDateRange && !hasUsageLimit
           })
+
           setAvailableCoupons(eligibleCoupons)
+
           // Pre-select the order's current coupon if it exists
           if (order.couponCode) {
-            const currentCoupon = eligibleCoupons.find((c: any) => c.code === order.couponCode)
-            if (currentCoupon) {
-              setCouponCode(currentCoupon.code)
-              applyCoupon(currentCoupon.code)
-            } else {
-              setCouponCode(order.couponCode)
-            }
+            setCouponCode(order.couponCode)
           }
         }
       } catch (err: any) {
@@ -224,7 +224,54 @@ const OrderItemsDrawer: FC<OrderItemsDrawerProps> = ({ open, onClose, order, onS
     }
 
     fetchCoupons()
-  }, [open, order?.id])
+  }, [open, order?.id, order?.couponCode])
+
+  // Re-validate the selected coupon whenever the order subtotal changes
+  useEffect(() => {
+    if (!open || !couponCode) return
+
+    let active = true
+
+    const validateCoupon = async () => {
+      setCouponLoading(true)
+      setCouponError('')
+
+      try {
+        const result: any = await post(posEndpoints.validateCoupon, {
+          couponCode,
+          subtotal
+        })
+
+        if (!active) return
+
+        if (result.status === 'success') {
+          setDiscountAmount(Number(result.data.discountAmount) || 0)
+          setDiscountType(result.data.discountType ?? '')
+          setDiscountValue(Number(result.data.discountValue) || 0)
+        } else {
+          setDiscountAmount(0)
+          setDiscountType('')
+          setDiscountValue(0)
+          setCouponError(result.message || 'Invalid coupon')
+        }
+      } catch (err: any) {
+        if (!active) return
+
+        setDiscountAmount(0)
+        setDiscountType('')
+        setDiscountValue(0)
+        setCouponError(err?.message || 'Failed to validate coupon')
+      } finally {
+        if (active) setCouponLoading(false)
+      }
+    }
+
+    validateCoupon()
+
+    return () => {
+      active = false
+    }
+  }, [open, couponCode, subtotal])
 
   const handleIncrease = (rowId: number) =>
     setItems(prev => prev.map(it => it.rowId === rowId ? { ...it, quantity: it.quantity + 1 } : it))
@@ -235,45 +282,8 @@ const OrderItemsDrawer: FC<OrderItemsDrawerProps> = ({ open, onClose, order, onS
   const handleDelete = (rowId: number) =>
     setItems(prev => prev.filter(it => it.rowId !== rowId))
 
-  // Apply coupon
-  const applyCoupon = async (code: string) => {
-    if (!code.trim()) return
-
-    setCouponLoading(true)
-    setCouponError('')
-
-    try {
-      const result: any = await post(posEndpoints.validateCoupon, {
-        couponCode: code.trim(),
-        subtotal: items.reduce((s, it) => s + it.price * it.quantity, 0)
-      })
-
-      if (result.status === 'success') {
-        setCouponCode(code)
-        setDiscountAmount(result.data.discountAmount)
-        setDiscountType(result.data.discountType ?? '')
-        setDiscountValue(result.data.discountValue ?? 0)
-      } else {
-        setCouponCode('')
-        setDiscountAmount(0)
-        setDiscountType('')
-        setDiscountValue(0)
-        setCouponError(result.message || 'Invalid coupon')
-      }
-    } catch (err: any) {
-      setCouponCode('')
-      setDiscountAmount(0)
-      setDiscountType('')
-      setDiscountValue(0)
-      setCouponError(err?.message || 'Failed to validate coupon')
-    } finally {
-      setCouponLoading(false)
-    }
-  }
-
   const removeCoupon = () => {
     setCouponCode('')
-
     setDiscountAmount(0)
     setDiscountType('')
     setDiscountValue(0)
@@ -281,11 +291,11 @@ const OrderItemsDrawer: FC<OrderItemsDrawerProps> = ({ open, onClose, order, onS
   }
 
   // Handle coupon dropdown selection
-  const handleCouponChange = (e: React.ChangeEvent<{ value: unknown }>) => {
+  const handleCouponChange = (e: SelectChangeEvent) => {
     const code = e.target.value as string
 
     if (code) {
-      applyCoupon(code)
+      setCouponCode(code)
     } else {
       removeCoupon()
     }
@@ -453,6 +463,55 @@ const OrderItemsDrawer: FC<OrderItemsDrawerProps> = ({ open, onClose, order, onS
               />
             </Box>
           )}
+
+          {/* ── Coupon ── */}
+          <Box sx={{ mt: 3 }}>
+            <Typography
+              variant='subtitle2'
+              sx={{ fontWeight: 600, mb: 2, color: 'text.secondary', letterSpacing: 0.5, textTransform: 'uppercase', fontSize: 11 }}
+            >
+              Coupon
+            </Typography>
+            <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+              <FormControl fullWidth size='small'>
+                <InputLabel>Coupon Code</InputLabel>
+                <Select
+                  label='Coupon Code'
+                  value={couponCode}
+                  onChange={handleCouponChange}
+                  disabled={couponLoading}
+                >
+                  <MenuItem value=''>No coupon</MenuItem>
+                  {availableCoupons.map((c: any) => (
+                    <MenuItem key={c.id ?? c.code} value={c.code}>
+                      {c.code} — {c.type === 'percentage' ? `${c.discount}%` : `€${c.discount}`}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+              {couponCode && (
+                <Button size='small' color='error' variant='tonal' onClick={removeCoupon} sx={{ flexShrink: 0 }}>
+                  Remove
+                </Button>
+              )}
+            </Box>
+            {couponLoading && <CircularProgress size={16} sx={{ display: 'block', mt: 1 }} />}
+            {couponError && (
+              <Typography variant='caption' color='error' sx={{ display: 'block', mt: 1 }}>
+                {couponError}
+              </Typography>
+            )}
+            {couponCode && !couponError && !couponLoading && (
+              <Chip
+                size='small'
+                color='success'
+                variant='outlined'
+                label={`${couponCode} applied`}
+                onDelete={removeCoupon}
+                sx={{ mt: 1 }}
+              />
+            )}
+          </Box>
 
           <Divider sx={{ my: 4 }} />
 
