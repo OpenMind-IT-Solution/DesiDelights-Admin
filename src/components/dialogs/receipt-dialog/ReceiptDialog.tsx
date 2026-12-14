@@ -5,19 +5,17 @@ import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState }
 import {
   Box,
   Button,
+  Chip,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   Divider,
-  MenuItem,
+  IconButton,
   TextField,
   Typography
 } from '@mui/material'
-import { Printer, Receipt } from 'mdi-material-ui'
-
-import CustomTextField from '@/@core/components/mui/TextField'
-import { RequiredLabel } from '@/components/RequierdLabel'
+import { Cash, Close, CreditCard, Printer, Receipt } from 'mdi-material-ui'
 
 export interface ReceiptItem {
   name: string
@@ -82,6 +80,8 @@ interface ReceiptDialogProps {
   onCustomerNameChange?: (value: string) => void
   customerPhone?: string
   onCustomerPhoneChange?: (value: string) => void
+  customerEmail?: string
+  onCustomerEmailChange?: (value: string) => void
   customerNotes?: string
   onCustomerNotesChange?: (value: string) => void
   restaurant?: ReceiptRestaurant
@@ -106,6 +106,7 @@ interface ReceiptRenderOptions {
   paymentMethod?: string
   customerName?: string
   customerPhone?: string
+  customerEmail?: string
   customerNotes?: string
   orderType?: string
   tableNumber?: string | number
@@ -126,6 +127,7 @@ const THEMES: Record<ReceiptTheme, { width: string; fontSize: number; small: num
 const DEFAULT_RESTAURANT = {
   address: 'Rue de Genève 470D, 1030 Schaerbeek, Belgium',
   phoneNumber: '+32 456 86 34 96',
+  vatNumber: 'BE 1027.187.240',
   posId: 'AQU00045903482',
   rel: 'QT240115BE',
   terminal: '1 - 70:4A:0E:E1:5B:14',
@@ -174,16 +176,15 @@ const buildReceiptHtml = (opts: ReceiptRenderOptions, theme: ReceiptTheme): stri
     paymentMethod,
     customerName,
     customerPhone,
+    customerEmail,
     customerNotes,
     orderType,
-    cashReceived,
     transactionId,
     receiptNumber,
     terminalId
   } = opts
 
   const payable = grandTotal ?? Math.max(0, total - (discountAmount ?? 0))
-  const change = cashReceived != null ? Math.max(0, cashReceived - payable) : null
   const dateObj = createdAt ? new Date(createdAt) : new Date()
 
   // Merge restaurant data over the defaults, but only non-empty values win —
@@ -301,8 +302,6 @@ const buildReceiptHtml = (opts: ReceiptRenderOptions, theme: ReceiptTheme): stri
   // 4. Payment
   const payment = [
     totalRow(esc((paymentMethod || 'cash').toUpperCase()), money(payable)),
-    ...(cashReceived != null ? [totalRow('Amount Paid', money(cashReceived))] : []),
-    ...(change != null ? [totalRow('Change', money(change))] : []),
     ...(paymentMethod === 'card' && transactionId ? [totalRow('Transaction ID', esc(transactionId))] : [])
   ].join('')
 
@@ -313,6 +312,7 @@ const buildReceiptHtml = (opts: ReceiptRenderOptions, theme: ReceiptTheme): stri
     ...(orderType ? [kv('Order Type:', orderTypeLabel(orderType))] : []),
     ...(customerName ? [kv('Customer:', esc(customerName))] : []),
     ...(customerPhone ? [kv('Phone:', esc(customerPhone))] : []),
+    ...(customerEmail ? [kv('Email:', esc(customerEmail))] : []),
     ...(customerNotes ? [kv('Notes:', esc(customerNotes))] : []),
     ...(receiptNumber != null && orderNumber == null ? [kv('Receipt No:', esc(receiptNumber))] : []),
     ...(terminalId != null ? [kv('Terminal:', esc(terminalId))] : [])
@@ -468,6 +468,8 @@ const ReceiptDialog = forwardRef<ReceiptDialogHandle, ReceiptDialogProps>(
       onCustomerNameChange,
       customerPhone = '',
       onCustomerPhoneChange,
+      customerEmail = '',
+      onCustomerEmailChange,
       customerNotes = '',
       onCustomerNotesChange,
       restaurant = {},
@@ -507,6 +509,7 @@ const ReceiptDialog = forwardRef<ReceiptDialogHandle, ReceiptDialogProps>(
         paymentMethod,
         customerName,
         customerPhone,
+        customerEmail,
         customerNotes,
         orderType,
         tableNumber,
@@ -532,6 +535,7 @@ const ReceiptDialog = forwardRef<ReceiptDialogHandle, ReceiptDialogProps>(
         paymentMethod,
         customerName,
         customerPhone,
+        customerEmail,
         customerNotes,
         orderType,
         tableNumber,
@@ -656,164 +660,286 @@ const ReceiptDialog = forwardRef<ReceiptDialogHandle, ReceiptDialogProps>(
       onCashReceivedChange?.(value === '' ? null : Number(value))
     }
 
+    const summaryLine = (label: string, value: string, bold = false) => (
+      <Box key={label} sx={{ display: 'flex', justifyContent: 'space-between', mb: 0.5 }}>
+        <Typography variant='body2' color={bold ? 'text.primary' : 'text.secondary'}>{label}</Typography>
+        <Typography variant='body2' fontWeight={bold ? 700 : 400}>{value}</Typography>
+      </Box>
+    )
+
     return (
       <>
-        <Dialog open={open} onClose={onClose} maxWidth='sm' fullWidth>
-          <DialogTitle sx={{ display: 'flex', alignItems: 'center', pb: 3 }}>
-            <Receipt sx={{ mr: 1 }} />
-            {orderNumber ? `Order Receipt #${orderNumber}` : 'Receipt'}
-          </DialogTitle>
-          <DialogContent>
-            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2 }}>
-              <Typography variant='body2' color='text.secondary'>
-                Date:{' '}
-                <span suppressHydrationWarning>
-                  {(() => {
-                    const d = createdAt ? new Date(createdAt) : new Date()
-
-                    return (
-                      d.toLocaleDateString('en-GB', { timeZone: 'Europe/Brussels' }) +
-                      ' ' +
-                      d.toLocaleTimeString('en-GB', { timeZone: 'Europe/Brussels', hour: '2-digit', minute: '2-digit' })
-                    )
-                  })()}
-                </span>
-              </Typography>
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                {readOnly ? (
-                  <Typography variant='body2' color='text.secondary' sx={{ textTransform: 'capitalize' }}>
-                    {paymentMethod}
-                  </Typography>
-                ) : (
-                  <CustomTextField
-                    select
-                    fullWidth
-                    name='paymentMethod'
-                    label={<RequiredLabel label='Payment Method' isRequired={true} />}
-                    value={paymentMethod}
-                    onChange={e => onPaymentMethodChange?.(e.target.value)}
-                  >
-                    <MenuItem value='cash'>Cash</MenuItem>
-                    <MenuItem value='card'>Card</MenuItem>
-                  </CustomTextField>
-                )}
-              </Box>
+        <Dialog
+          open={open}
+          onClose={onClose}
+          maxWidth='lg'
+          fullWidth
+          scroll='paper'
+          PaperProps={{ sx: { borderRadius: 3, maxHeight: '92vh' } }}
+        >
+          <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1.5, p: 2.5 }}>
+            <Box
+              sx={{
+                width: 40,
+                height: 40,
+                borderRadius: 2,
+                display: 'grid',
+                placeItems: 'center',
+                bgcolor: 'primary.light',
+                color: 'primary.main'
+              }}
+            >
+              <Receipt />
             </Box>
-            {!readOnly && (
-              <>
-                <Divider sx={{ mb: 1.5 }} />
-                <Typography variant='subtitle2' gutterBottom color='text.secondary' sx={{ mb: 1 }}>
-                  Order Details
-                </Typography>
-                <Box sx={{ display: 'flex', gap: 4, mb: 3, flexWrap: 'wrap' }}>
-                  <CustomTextField
-                    select
-                    size='small'
-                    label='Order Type'
-                    value={orderType || 'dine-in'}
-                    onChange={e => handleOrderTypeChange(e.target.value)}
-                    sx={{ minWidth: 160 }}
-                  >
-                    <MenuItem value='dine-in'>Dine-In</MenuItem>
-                    <MenuItem value='takeaway'>Takeaway</MenuItem>
-                    <MenuItem value='delivery'>Delivery</MenuItem>
-                  </CustomTextField>
-                  {/* <TextField
-                    label='Table Number'
-                    value={tableNumber ?? ''}
-                    onChange={e => handleTableNumberChange(e.target.value)}
-                    size='small'
-                    sx={{ width: 130 }}
-                  /> */}
-                  {/* {cashierName && (
-                    <Box sx={{ display: 'flex', alignItems: 'center' }}>
-                      <Typography variant='body2' color='text.secondary'>
-                        Cashier: {cashierName}
-                      </Typography>
-                    </Box>
-                  )} */}
-                </Box>
-                {paymentMethod === 'cash' && (
-                  <Box sx={{ display: 'flex', gap: 4, alignItems: 'center', mb: 3 }}>
-                    <TextField
-                      type='number'
-                      label='Cash Received'
-                      value={cashReceived ?? ''}
-                      onChange={e => handleCashReceivedChange(e.target.value)}
-                      size='small'
-                      sx={{ width: 160 }}
-                    />
-                    <Typography variant='body2' color='text.secondary'>
-                      Change: €{(change ?? 0).toFixed(2)}
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+              <Typography variant='h6' fontWeight={600} noWrap>
+                {orderNumber ? `Receipt #${String(orderNumber).padStart(6, '0')}` : 'New Order Receipt'}
+              </Typography>
+              <Typography variant='caption' color='text.secondary'>
+                Review the order, print the receipt, or place the order.
+              </Typography>
+            </Box>
+            <IconButton onClick={onClose} size='small' aria-label='Close'>
+              <Close fontSize='small' />
+            </IconButton>
+          </DialogTitle>
+          <Divider />
+          <DialogContent sx={{ p: 0 }}>
+            <Box sx={{ display: 'flex', flexDirection: { xs: 'column', md: 'row' }, height: '100%' }}>
+              {/* ── Order form ─────────────────────────────────────────────── */}
+              <Box
+                sx={{
+                  p: 3,
+                  width: { md: 380 },
+                  flexShrink: 0,
+                  borderRight: { md: '1px solid' },
+                  borderColor: 'divider',
+                  overflowY: 'auto'
+                }}
+              >
+                {/* Payment method */}
+                <Box sx={{ mb: 2.5 }}>
+                  <Typography variant='caption' color='text.secondary' sx={{ display: 'block', mb: 1 }}>
+                    Payment Method <Box component='span' color='error.main'>*</Box>
+                  </Typography>
+                  {readOnly ? (
+                    <Typography variant='body1' fontWeight={600} textTransform='capitalize'>
+                      {paymentMethod}
                     </Typography>
+                  ) : (
+                    <Box sx={{ display: 'flex', gap: 1.5 }}>
+                      <Chip
+                        icon={<Cash />}
+                        label='Cash'
+                        clickable
+                        onClick={() => onPaymentMethodChange?.('cash')}
+                        variant={paymentMethod === 'cash' ? 'filled' : 'outlined'}
+                        color={paymentMethod === 'cash' ? 'primary' : 'default'}
+                      />
+                      <Chip
+                        icon={<CreditCard />}
+                        label='Card'
+                        clickable
+                        onClick={() => onPaymentMethodChange?.('card')}
+                        variant={paymentMethod === 'card' ? 'filled' : 'outlined'}
+                        color={paymentMethod === 'card' ? 'primary' : 'default'}
+                      />
+                    </Box>
+                  )}
+                </Box>
+
+                {/* Order type */}
+                {!readOnly && (
+                  <Box sx={{ mb: 2.5 }}>
+                    <Typography variant='caption' color='text.secondary' sx={{ display: 'block', mb: 1 }}>
+                      Order Type
+                    </Typography>
+                    <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+                      {[['dine-in', 'Dine-In'], ['takeaway', 'Takeaway'], ['delivery', 'Delivery']].map(([value, label]) => (
+                        <Chip
+                          key={value}
+                          label={label}
+                          clickable
+                          onClick={() => handleOrderTypeChange(value)}
+                          variant={(orderType || 'dine-in') === value ? 'filled' : 'outlined'}
+                          color={(orderType || 'dine-in') === value ? 'primary' : 'default'}
+                        />
+                      ))}
+                    </Box>
                   </Box>
                 )}
-                <Divider sx={{ mb: 1.5 }} />
-                <Typography variant='subtitle2' gutterBottom color='text.secondary' sx={{ mb: 1 }}>
-                  Customer Details (Optional)
-                </Typography>
-                <Box sx={{ display: 'flex', gap: 4, mb: 4, flexWrap: 'wrap' }}>
-                  <TextField
-                    label='Customer Name'
-                    value={customerName}
-                    onChange={e => onCustomerNameChange?.(e.target.value)}
-                    size='small'
-                    sx={{ flex: 1, minWidth: 200 }}
-                  />
-                  <TextField
-                    label='Phone Number'
-                    value={customerPhone}
-                    onChange={e => onCustomerPhoneChange?.(e.target.value)}
-                    size='small'
-                    sx={{ flex: 1, minWidth: 200 }}
+
+                {/* Cash received */}
+                {!readOnly && paymentMethod === 'cash' && (
+                  <Box sx={{ mb: 2.5 }}>
+                    <Typography variant='caption' color='text.secondary' sx={{ display: 'block', mb: 1 }}>
+                      Cash Received
+                    </Typography>
+                    <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start', mb: 1 }}>
+                      <TextField
+                        type='number'
+                        size='small'
+                        value={cashReceived ?? ''}
+                        onChange={e => handleCashReceivedChange(e.target.value)}
+                        placeholder={payable.toFixed(2)}
+                        sx={{ width: 130 }}
+                      />
+                      <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap' }}>
+                        {[null, 5, 10, 20].map(extra => (
+                          <Chip
+                            key={extra ?? 'exact'}
+                            label={extra == null ? 'Exact' : `+€${extra}`}
+                            size='small'
+                            clickable
+                            onClick={() => onCashReceivedChange?.(extra == null ? payable : payable + extra)}
+                          />
+                        ))}
+                      </Box>
+                    </Box>
+                    <Box
+                      sx={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        bgcolor: 'action.hover',
+                        borderRadius: 1,
+                        px: 1.5,
+                        py: 1
+                      }}
+                    >
+                      <Typography variant='body2' color='text.secondary'>Change</Typography>
+                      <Typography
+                        variant='body2'
+                        fontWeight={700}
+                        color={(change ?? 0) > 0 ? 'success.main' : 'text.secondary'}
+                      >
+                        €{(change ?? 0).toFixed(2)}
+                      </Typography>
+                    </Box>
+                  </Box>
+                )}
+
+                {/* Customer details */}
+                {!readOnly && (
+                  <Box sx={{ mb: 2.5 }}>
+                    <Typography variant='caption' color='text.secondary' sx={{ display: 'block', mb: 1.5 }}>
+                      Customer Details (Optional)
+                    </Typography>
+                    <Box sx={{ display: 'grid', gap: 1.5, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' } }}>
+                      <TextField
+                        label='Customer Name'
+                        value={customerName}
+                        onChange={e => onCustomerNameChange?.(e.target.value)}
+                        size='small'
+                      />
+                      <TextField
+                        label='Phone Number'
+                        value={customerPhone}
+                        onChange={e => onCustomerPhoneChange?.(e.target.value)}
+                        size='small'
+                      />
+                      <TextField
+                        type='email'
+                        label='Email Address'
+                        value={customerEmail}
+                        onChange={e => onCustomerEmailChange?.(e.target.value)}
+                        helperText='Receipt will be emailed here'
+                        size='small'
+                        sx={{ gridColumn: { sm: '1 / -1' } }}
+                      />
+                      <TextField
+                        label='Notes'
+                        value={customerNotes}
+                        onChange={e => onCustomerNotesChange?.(e.target.value)}
+                        size='small'
+                        multiline
+                        minRows={2}
+                        sx={{ gridColumn: { sm: '1 / -1' } }}
+                      />
+                    </Box>
+                  </Box>
+                )}
+
+                {readOnly && (customerName || customerPhone || customerEmail || customerNotes) && (
+                  <Box sx={{ mb: 2.5 }}>
+                    <Typography variant='caption' color='text.secondary' sx={{ display: 'block', mb: 1 }}>
+                      Customer
+                    </Typography>
+                    <Box sx={{ display: 'grid', gap: 0.5 }}>
+                      {customerName && <Typography variant='body2'>{customerName}</Typography>}
+                      {customerPhone && (
+                        <Typography variant='body2' color='text.secondary'>{customerPhone}</Typography>
+                      )}
+                      {customerEmail && (
+                        <Typography variant='body2' color='text.secondary'>{customerEmail}</Typography>
+                      )}
+                      {customerNotes && (
+                        <Typography variant='body2' color='text.secondary'>Notes: {customerNotes}</Typography>
+                      )}
+                    </Box>
+                  </Box>
+                )}
+
+                {/* Summary */}
+                <Box sx={{ bgcolor: 'action.hover', border: '1px solid', borderColor: 'divider', borderRadius: 2, p: 2 }}>
+                  <Typography variant='caption' color='text.secondary'>Order Summary</Typography>
+                  <Box sx={{ mt: 1 }}>
+                    {summaryLine('Items', String(items.reduce((sum, item) => sum + Number(item.quantity || 0), 0)))}
+                    {summaryLine('Subtotal', money(subtotal))}
+                    {(discountAmount ?? 0) > 0 && summaryLine('Discount', `- ${money(discountAmount ?? 0)}`)}
+                    {summaryLine('VAT', money(vatTotal ?? 0))}
+                    <Divider sx={{ my: 1 }} />
+                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                      <Typography fontWeight={700}>Total</Typography>
+                      <Typography variant='h6' fontWeight={700} color='primary.main'>
+                        {money(payable)}
+                      </Typography>
+                    </Box>
+                  </Box>
+                </Box>
+              </Box>
+
+              {/* ── Receipt preview ────────────────────────────────────────── */}
+              <Box
+                sx={{
+                  flex: 1,
+                  minWidth: 0,
+                  p: 3,
+                  bgcolor: 'background.default',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  overflowY: 'auto'
+                }}
+              >
+                <Box sx={{ width: '100%', maxWidth: 360 }}>
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 1 }}>
+                    <Typography variant='caption' color='text.secondary'>Thermal preview (80 mm)</Typography>
+                    <Typography variant='caption' color='text.secondary'>
+                      #{orderNumber ?? '-'}
+                    </Typography>
+                  </Box>
+                  <div
+                    ref={receiptPreviewRef}
+                    style={{ boxShadow: '0 4px 18px rgba(0, 0, 0, 0.15)', background: '#fff', borderRadius: 4, overflow: 'hidden' }}
+                    dangerouslySetInnerHTML={{ __html: receiptHtml }}
                   />
                 </Box>
-                <TextField
-                  label='Notes'
-                  value={customerNotes}
-                  onChange={e => onCustomerNotesChange?.(e.target.value)}
-                  size='small'
-                  fullWidth
-                  sx={{ mb: 1 }}
-                />
-              </>
-            )}
-            {readOnly && customerName && (
-              <Box sx={{ mb: 2 }}>
-                <Typography variant='caption' display='block'>
-                  Customer: {customerName}
-                </Typography>
-                {customerPhone && (
-                  <Typography variant='caption' display='block'>
-                    Phone: {customerPhone}
-                  </Typography>
-                )}
-                {customerNotes && (
-                  <Typography variant='caption' display='block'>
-                    Notes: {customerNotes}
-                  </Typography>
-                )}
               </Box>
-            )}
-            <Divider sx={{ my: 2 }} />
-            <Box sx={{ display: 'flex', justifyContent: 'center', my: 2 }}>
-              <div
-                ref={receiptPreviewRef}
-                style={{ boxShadow: '0 2px 10px rgba(0,0,0,0.15)' }}
-                dangerouslySetInnerHTML={{ __html: receiptHtml }}
-              />
             </Box>
           </DialogContent>
-          <DialogActions>
-            <Button onClick={onClose}>Close</Button>
-            <Button variant='contained' onClick={handlePrint} startIcon={<Printer />} disabled={printing}>
-              {printing ? 'Printing...' : 'Print Receipt'}
-            </Button>
-            {showPlaceOrder && (
-              <Button variant='outlined' onClick={onPlaceOrder} disabled={isPlacing}>
-                {isPlacing ? 'Placing...' : 'Place Order'}
+          <Divider />
+          <DialogActions sx={{ p: 2.5, justifyContent: 'space-between', gap: 1.5 }}>
+            <Button onClick={onClose} color='inherit'>Close</Button>
+            <Box sx={{ display: 'flex', gap: 1.5 }}>
+              <Button variant='outlined' startIcon={<Printer />} onClick={handlePrint} disabled={printing}>
+                {printing ? 'Printing...' : 'Print Receipt'}
               </Button>
-            )}
+              {showPlaceOrder && (
+                <Button variant='contained' onClick={onPlaceOrder} disabled={isPlacing}>
+                  {isPlacing ? 'Placing...' : 'Place Order'}
+                </Button>
+              )}
+            </Box>
           </DialogActions>
         </Dialog>
 

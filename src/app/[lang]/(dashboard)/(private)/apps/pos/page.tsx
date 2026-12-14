@@ -883,6 +883,7 @@ const Pos = () => {
   const [showReceipt, setShowReceipt] = useState(false)
   const [customerName, setCustomerName] = useState('')
   const [customerPhone, setCustomerPhone] = useState('')
+  const [customerEmail, setCustomerEmail] = useState('')
   const [customerNotes, setCustomerNotes] = useState('')
   const [paymentMethod, setPaymentMethod] = useState('card')
   const [orderType, setOrderType] = useState('dine-in')
@@ -1199,6 +1200,7 @@ const Pos = () => {
           total: orderSummary.total,
           customerName: customerName.trim() || undefined,
           customerPhone: customerPhone.trim() || undefined,
+          customerEmail: customerEmail.trim() || undefined,
           customerNotes: customerNotes.trim() || undefined,
           paymentMethod,
           orderType,
@@ -1256,6 +1258,7 @@ const Pos = () => {
         total: orderSummary.total,
         customerName: customerName.trim() || undefined,
         customerPhone: customerPhone.trim() || undefined,
+        customerEmail: customerEmail.trim() || undefined,
         customerNotes: customerNotes.trim() || undefined,
         paymentMethod,
         orderType,
@@ -1287,6 +1290,7 @@ const Pos = () => {
     setShowReceipt(false)
     setCustomerName('')
     setCustomerPhone('')
+    setCustomerEmail('')
     setCustomerNotes('')
     setTableNumber('')
     setCashReceived(null)
@@ -1620,6 +1624,8 @@ const Pos = () => {
         onCustomerNameChange={setCustomerName}
         customerPhone={customerPhone}
         onCustomerPhoneChange={setCustomerPhone}
+        customerEmail={customerEmail}
+        onCustomerEmailChange={setCustomerEmail}
         customerNotes={customerNotes}
         onCustomerNotesChange={setCustomerNotes}
         restaurant={restaurant ?? undefined}
