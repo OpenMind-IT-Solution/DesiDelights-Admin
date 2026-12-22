@@ -16,8 +16,10 @@ export type RestaurantTypes = {
   vatCardId?: string
   description: string
   status: string
+
   /** Restaurant-locked language ('en' | 'nl') — null = not locked yet */
   language?: string | null
+
   /** Restaurant-locked currency ('eur' | 'usd') — null = not locked yet */
   currency?: string | null
 }
