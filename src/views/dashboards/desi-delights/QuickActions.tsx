@@ -47,55 +47,55 @@ const QuickActions = () => {
 
   if (actions.length === 0) return null
 
-  return (
-    <Card sx={{ height: '100%' }}>
-      <CardHeader title='Quick Actions' titleTypographyProps={{ variant: 'h5' }} avatar={<i className='tabler-bolt text-xl' />} />
-      <CardContent>
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(4, 1fr)', sm: 'repeat(4, 1fr)', md: `repeat(${Math.min(actions.length, 8)}, 1fr)` }, gap: 2 }}>
-          {actions.map(action => (
-            <Box
-              key={action.title}
-              onClick={() => router.push(`/${locale}${action.path}`)}
-              sx={{
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                gap: 1,
-                p: 2,
-                borderRadius: 2.5,
-                cursor: 'pointer',
-                bgcolor: 'action.hover',
-                transition: 'all 180ms ease',
-                '&:hover': {
-                  bgcolor: alpha(action.color, 0.12),
-                  transform: 'translateY(-3px)',
-                  boxShadow: `0 4px 15px -3px ${alpha(action.color, 0.3)}`
-                }
-              }}
-            >
-              <Box
-                sx={{
-                  width: 44,
-                  height: 44,
-                  borderRadius: 2,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  bgcolor: alpha(action.color, 0.15),
-                  color: action.color
-                }}
-              >
-                <i className={`${action.icon} text-[1.3rem]`} />
-              </Box>
-              <Typography variant='caption' fontWeight={600} textAlign='center' sx={{ fontSize: '0.7rem', lineHeight: 1.2 }}>
-                {action.title}
-              </Typography>
-            </Box>
-          ))}
-        </Box>
-      </CardContent>
-    </Card>
-  )
+  // return (
+  //   <Card sx={{ height: '100%' }}>
+  //     <CardHeader title='Quick Actions' titleTypographyProps={{ variant: 'h5' }} avatar={<i className='tabler-bolt text-xl' />} />
+  //     <CardContent>
+  //       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'repeat(4, 1fr)', sm: 'repeat(4, 1fr)', md: `repeat(${Math.min(actions.length, 8)}, 1fr)` }, gap: 2 }}>
+  //         {actions.map(action => (
+  //           <Box
+  //             key={action.title}
+  //             onClick={() => router.push(`/${locale}${action.path}`)}
+  //             sx={{
+  //               display: 'flex',
+  //               flexDirection: 'column',
+  //               alignItems: 'center',
+  //               gap: 1,
+  //               p: 2,
+  //               borderRadius: 2.5,
+  //               cursor: 'pointer',
+  //               bgcolor: 'action.hover',
+  //               transition: 'all 180ms ease',
+  //               '&:hover': {
+  //                 bgcolor: alpha(action.color, 0.12),
+  //                 transform: 'translateY(-3px)',
+  //                 boxShadow: `0 4px 15px -3px ${alpha(action.color, 0.3)}`
+  //               }
+  //             }}
+  //           >
+  //             <Box
+  //               sx={{
+  //                 width: 44,
+  //                 height: 44,
+  //                 borderRadius: 2,
+  //                 display: 'flex',
+  //                 alignItems: 'center',
+  //                 justifyContent: 'center',
+  //                 bgcolor: alpha(action.color, 0.15),
+  //                 color: action.color
+  //               }}
+  //             >
+  //               <i className={`${action.icon} text-[1.3rem]`} />
+  //             </Box>
+  //             <Typography variant='caption' fontWeight={600} textAlign='center' sx={{ fontSize: '0.7rem', lineHeight: 1.2 }}>
+  //               {action.title}
+  //             </Typography>
+  //           </Box>
+  //         ))}
+  //       </Box>
+  //     </CardContent>
+  //   </Card>
+  // )
 }
 
 export default QuickActions

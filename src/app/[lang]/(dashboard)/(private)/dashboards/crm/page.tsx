@@ -35,7 +35,7 @@ function DashboardContent() {
 
   return (
     <Box sx={{ pb: 6 }}>
-      <DashboardHeader />
+      <DashboardHeader data={data} loading={loading} />
 
       {loading ? (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 4 }}>

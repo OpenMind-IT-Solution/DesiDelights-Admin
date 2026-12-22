@@ -296,6 +296,16 @@ const RestaurantListTable = () => {
         header: 'Email',
         cell: ({ row }) => <Typography>{row.original.email}</Typography>
       }),
+      columnHelper.accessor('language', {
+        header: 'Language / Currency',
+        cell: ({ row }) => (
+          <Chip
+            variant='tonal'
+            size='small'
+            label={`${(row.original.language || 'en').toUpperCase()} · ${(row.original.currency || 'eur').toUpperCase()}`}
+          />
+        )
+      }),
       columnHelper.accessor('status', {
         header: 'Status',
         cell: ({ row }) => (

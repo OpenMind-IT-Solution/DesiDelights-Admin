@@ -32,6 +32,7 @@ interface PaymentConfig {
   hasWebhookSecret: boolean
   webhookSecretMasked: string | null
   currency: string
+  supportedCurrencies: string[]
   isEnabled: boolean
   isLiveMode: boolean
 }
@@ -44,9 +45,13 @@ const defaultConfig: PaymentConfig = {
   hasWebhookSecret: false,
   webhookSecretMasked: null,
   currency: 'eur',
+  supportedCurrencies: ['eur'],
   isEnabled: false,
   isLiveMode: false
 }
+
+// Mirrors SUPPORTED_CURRENCIES in DesiDelights-BE/config/i18n.js
+const SUPPORTED_CURRENCIES = ['eur', 'usd']
 
 const PaymentSettings: React.FC = () => {
   const [config, setConfig] = useState<PaymentConfig>(defaultConfig)
@@ -68,7 +73,16 @@ const PaymentSettings: React.FC = () => {
       setLoading(true)
       const res = await get(paymentSettingEndpoints.get)
 
-      if (res?.data) setConfig(res.data)
+      if (res?.data) {
+        setConfig({
+          ...defaultConfig,
+          ...res.data,
+          supportedCurrencies:
+            Array.isArray(res.data.supportedCurrencies) && res.data.supportedCurrencies.length > 0
+              ? res.data.supportedCurrencies
+              : [res.data.currency || 'eur']
+        })
+      }
     } catch {
       toast.error('Failed to load payment settings')
     } finally {
@@ -103,6 +117,7 @@ return
         provider: 'stripe',
         publishableKey: config.publishableKey || '',
         currency: config.currency,
+        supportedCurrencies: config.supportedCurrencies?.length ? config.supportedCurrencies : [config.currency],
         isEnabled: config.isEnabled,
         isLiveMode: config.isLiveMode
       }
@@ -268,6 +283,40 @@ return
                   inputProps={{ maxLength: 3 }}
                   size='small'
                 />
+              </Grid>
+
+              {/* Accepted currencies (multi-currency checkout) */}
+              <Grid item xs={12}>
+                <Typography variant='body2' fontWeight={600} mb={1}>
+                  Accepted Currencies
+                </Typography>
+                <Box display='flex' gap={1} flexWrap='wrap'>
+                  {SUPPORTED_CURRENCIES.map(code => {
+                    const isActive = config.supportedCurrencies.includes(code)
+
+                    return (
+                      <Chip
+                        key={code}
+                        label={code.toUpperCase()}
+                        clickable
+                        color={isActive ? 'primary' : 'default'}
+                        variant={isActive ? 'filled' : 'outlined'}
+                        onClick={() =>
+                          setConfig(prev => {
+                            const current = prev.supportedCurrencies || []
+                            const next = isActive ? current.filter(c => c !== code) : [...current, code]
+
+                            // Keep at least one accepted currency
+                            return { ...prev, supportedCurrencies: next.length > 0 ? next : [prev.currency] }
+                          })
+                        }
+                      />
+                    )
+                  })}
+                </Box>
+                <Typography variant='caption' color='text.secondary'>
+                  Currencies customers can choose at checkout. The default currency above is always included.
+                </Typography>
               </Grid>
 
               {/* Live/Test toggle */}

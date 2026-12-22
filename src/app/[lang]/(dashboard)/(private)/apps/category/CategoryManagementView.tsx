@@ -148,7 +148,9 @@ const CategoryManagementView = () => {
           name: result.data.name,
           description: result.data.description,
           status: result.data.status ? 'active' : 'inactive',
-          ...(result.data.vatRate !== undefined && { vatRate: result.data.vatRate })
+          ...(result.data.vatRate !== undefined && { vatRate: result.data.vatRate }),
+          nameTranslations: result.data.nameTranslations ?? null,
+          descriptionTranslations: result.data.descriptionTranslations ?? null
         }
 
         setSelectedCategory(categoryDetails)
@@ -181,6 +183,15 @@ const CategoryManagementView = () => {
 
     if (formData.vatRate !== undefined) {
       body.vatRate = formData.vatRate
+    }
+
+    // Multi-language translations (built by CategoryForm: base = en, nl optional)
+    if (formData.nameTranslations) {
+      body.nameTranslations = formData.nameTranslations
+    }
+
+    if (formData.descriptionTranslations) {
+      body.descriptionTranslations = formData.descriptionTranslations
     }
 
     try {

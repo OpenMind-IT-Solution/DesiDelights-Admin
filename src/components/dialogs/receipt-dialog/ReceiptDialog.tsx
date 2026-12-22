@@ -17,6 +17,8 @@ import {
 } from '@mui/material'
 import { Cash, Close, CreditCard, Printer, Receipt } from 'mdi-material-ui'
 
+import { formatMoney } from '@/utils/formatMoney'
+
 export interface ReceiptItem {
   name: string
   quantity: number
@@ -86,6 +88,9 @@ interface ReceiptDialogProps {
   onCustomerNotesChange?: (value: string) => void
   restaurant?: ReceiptRestaurant
   createdAt?: string | Date | null
+
+  /** Currency the order was placed in (e.g. 'eur', 'usd') — defaults to EUR */
+  currency?: string
 }
 
 type ReceiptTheme = 'screen' | 'print'
@@ -115,6 +120,9 @@ interface ReceiptRenderOptions {
   transactionId?: string
   receiptNumber?: number | string
   terminalId?: number | string
+
+  /** Currency the order was placed in (e.g. 'eur', 'usd') */
+  currency?: string
 }
 
 const THEMES: Record<ReceiptTheme, { width: string; fontSize: number; small: number; qtyW: number; priceW: number; labelW: number; sep: number; star: number }> = {
@@ -145,9 +153,7 @@ const esc = (value: unknown) =>
     return map[char] ?? char
   })
 
-// Two-decimal euro format (decimal point), always with the euro sign
-const money = (value: number) => `€${value.toFixed(2)}`
-
+// Currency-aware money formatting (defaults to EUR when no currency is given)
 const cap = (value: string) => (value ? value.charAt(0).toUpperCase() + value.slice(1) : value)
 
 const orderTypeLabel = (value?: string) => {
@@ -159,6 +165,9 @@ const orderTypeLabel = (value?: string) => {
 
 const buildReceiptHtml = (opts: ReceiptRenderOptions, theme: ReceiptTheme): string => {
   const T = THEMES[theme]
+
+  // Currency-aware money formatting for the printed receipt
+  const money = (value: number) => formatMoney(value, opts.currency ?? 'eur')
 
   const {
     restaurant,
@@ -473,7 +482,8 @@ const ReceiptDialog = forwardRef<ReceiptDialogHandle, ReceiptDialogProps>(
       customerNotes = '',
       onCustomerNotesChange,
       restaurant = {},
-      createdAt
+      createdAt,
+      currency = 'eur'
     },
     ref
   ) => {
@@ -492,11 +502,15 @@ const ReceiptDialog = forwardRef<ReceiptDialogHandle, ReceiptDialogProps>(
     const payable = grandTotal ?? Math.max(0, total - (discountAmount ?? 0))
     const change = cashReceived != null ? Math.max(0, cashReceived - payable) : null
 
+    // Currency-aware money formatting for the on-screen receipt
+    const money = (value: number) => formatMoney(value, currency)
+
     const renderOptions = useMemo<ReceiptRenderOptions>(
       () => ({
         restaurant,
         orderNumber,
         createdAt,
+        currency,
         items,
         subtotal,
         vatByRate,
@@ -523,6 +537,7 @@ const ReceiptDialog = forwardRef<ReceiptDialogHandle, ReceiptDialogProps>(
         restaurant,
         orderNumber,
         createdAt,
+        currency,
         items,
         subtotal,
         vatByRate,
@@ -788,7 +803,7 @@ const ReceiptDialog = forwardRef<ReceiptDialogHandle, ReceiptDialogProps>(
                         {[null, 5, 10, 20].map(extra => (
                           <Chip
                             key={extra ?? 'exact'}
-                            label={extra == null ? 'Exact' : `+€${extra}`}
+                            label={extra == null ? 'Exact' : `+${money(extra)}`}
                             size='small'
                             clickable
                             onClick={() => onCashReceivedChange?.(extra == null ? payable : payable + extra)}
@@ -812,7 +827,7 @@ const ReceiptDialog = forwardRef<ReceiptDialogHandle, ReceiptDialogProps>(
                         fontWeight={700}
                         color={(change ?? 0) > 0 ? 'success.main' : 'text.secondary'}
                       >
-                        €{(change ?? 0).toFixed(2)}
+                        {money(change ?? 0)}
                       </Typography>
                     </Box>
                   </Box>

@@ -12,6 +12,12 @@ export type OrderType = {
   paymentStatus: 'paid' | 'unpaid' | 'refunded'
   orderType: 'delivery' | 'pickup'
   deliveryAddress: string
+
+  /** Currency the order was placed in (e.g. 'eur', 'usd') */
+  currency?: string
+
+  /** Locale the order was placed in (e.g. 'en', 'nl') */
+  locale?: string
   orderItems?: OrderItemType[]
   items?: OrderItemType[]
   subtotal?: number
