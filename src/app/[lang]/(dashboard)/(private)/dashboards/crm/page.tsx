@@ -15,7 +15,6 @@ import CategoryPerformanceChart from '@views/dashboards/desi-delights/CategoryPe
 import LowStockWidget from '@views/dashboards/desi-delights/LowStockWidget'
 import RecentActivitiesTimeline from '@views/dashboards/desi-delights/RecentActivitiesTimeline'
 import TopCustomersTable from '@views/dashboards/desi-delights/TopCustomersTable'
-import QuickActions from '@views/dashboards/desi-delights/QuickActions'
 import { KPIGridSkeleton, ChartSkeleton, TableSkeleton } from '@views/dashboards/desi-delights/LoadingSkeleton'
 import { useDashboardFetch } from '@views/dashboards/desi-delights/useDashboardFetch'
 import { DashboardProvider } from '@views/dashboards/desi-delights/DashboardContext'
@@ -35,7 +34,7 @@ function DashboardContent() {
 
   return (
     <Box sx={{ pb: 6 }}>
-      <DashboardHeader />
+      <DashboardHeader data={data} loading={loading} />
 
       {loading ? (
         <Box sx={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -58,8 +57,6 @@ function DashboardContent() {
             prevSalesSummary={data.prevSalesSummary}
             customerAnalytics={data.customerAnalytics}
           />
-
-          <QuickActions />
 
           <SalesAnalyticsChart
             dailySales={data.dailySales}

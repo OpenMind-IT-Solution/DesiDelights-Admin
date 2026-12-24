@@ -17,6 +17,7 @@ import * as XLSX from 'xlsx'
 
 // Type Imports
 import type { OrderType } from '@/types/apps/orderTypes'
+import { buildOrderDetailSheet, formatDateTime } from '@/utils/exportOrderReport'
 
 type Props = {
   open: boolean
@@ -145,16 +146,37 @@ const ExportMonthlyDialog = ({ open, onClose, orders }: Props) => {
       const headerRow1 = ['Date', 'Numéro', 'CA TVAC', 'CA HTVA', 'CA HTVA', 'CA HTVA', 'TVA', 'TVA', 'TVA', 'CA TVAC', 'CA TVAC', 'CA TVAC']
       const headerRow2 = ['', '', 'Total', '21%', '12%', '6%', '21%', '12%', '6%', 'Espèce', 'Virement', 'Carte bancaire']
 
-      const aoa = [headerRow1, headerRow2, ...rows]
+      const totalsRow = headerRow1.map((_, index) => {
+        if (index === 0) return 'TOTAL'
+        if (index === 1) return rows.length
+
+        return number(rows.reduce((sum, row) => sum + Number(row[index] || 0), 0))
+      })
+
+      const lastColumn = headerRow1.length - 1
+      const firstDataRow = 4
+      const totalsRowIndex = firstDataRow + rows.length
+
+      const aoa = [
+        [`Daily Sales Report - ${month}`],
+        [`Generated: ${formatDateTime(new Date().toISOString())}`],
+        headerRow1,
+        headerRow2,
+        ...rows,
+        totalsRow
+      ]
+
       const ws = XLSX.utils.aoa_to_sheet(aoa)
 
       ws['!merges'] = [
-        { s: { r: 0, c: 0 }, e: { r: 1, c: 0 } },
-        { s: { r: 0, c: 1 }, e: { r: 1, c: 1 } },
-        { s: { r: 0, c: 2 }, e: { r: 1, c: 2 } },
-        { s: { r: 0, c: 3 }, e: { r: 0, c: 5 } },
-        { s: { r: 0, c: 6 }, e: { r: 0, c: 8 } },
-        { s: { r: 0, c: 9 }, e: { r: 0, c: 11 } }
+        { s: { r: 0, c: 0 }, e: { r: 0, c: lastColumn } },
+        { s: { r: 1, c: 0 }, e: { r: 1, c: lastColumn } },
+        { s: { r: 2, c: 0 }, e: { r: 3, c: 0 } },
+        { s: { r: 2, c: 1 }, e: { r: 3, c: 1 } },
+        { s: { r: 2, c: 2 }, e: { r: 3, c: 2 } },
+        { s: { r: 2, c: 3 }, e: { r: 2, c: 5 } },
+        { s: { r: 2, c: 6 }, e: { r: 2, c: 8 } },
+        { s: { r: 2, c: 9 }, e: { r: 2, c: lastColumn } }
       ]
 
       ws['!cols'] = [
@@ -172,11 +194,31 @@ const ExportMonthlyDialog = ({ open, onClose, orders }: Props) => {
         { wch: 14 }
       ]
 
+      if (rows.length > 0) {
+        ws['!autofilter'] = {
+          ref: XLSX.utils.encode_range({ s: { r: 3, c: 0 }, e: { r: 3 + rows.length, c: lastColumn } })
+        }
+      }
+
+      for (let columnIndex = 2; columnIndex <= lastColumn; columnIndex += 1) {
+        for (let rowIndex = firstDataRow; rowIndex <= totalsRowIndex; rowIndex += 1) {
+          const address = XLSX.utils.encode_cell({ r: rowIndex, c: columnIndex })
+          const cell = ws[address]
+
+          if (cell && typeof cell.v === 'number') cell.z = '#,##0.00'
+        }
+      }
+
       const wb = XLSX.utils.book_new()
 
-      XLSX.utils.book_append_sheet(wb, ws, `Orders ${month}`)
-      XLSX.writeFile(wb, `Orders_Daily_${month}.xlsx`)
-      toast.success(`Exported daily report for ${month} (${sortedDays.length} day(s)).`)
+      XLSX.utils.book_append_sheet(wb, ws, 'Daily Summary')
+      XLSX.utils.book_append_sheet(
+        wb,
+        buildOrderDetailSheet(reportOrders, `Orders - ${month}`),
+        `Orders ${month}`
+      )
+      XLSX.writeFile(wb, `Orders_Report_${month}.xlsx`)
+      toast.success(`Exported ${month}: daily summary + ${reportOrders.length} order(s).`)
     } catch (err) {
       console.error('Export failed:', err)
       toast.error('Failed to export orders.')
@@ -194,8 +236,8 @@ const ExportMonthlyDialog = ({ open, onClose, orders }: Props) => {
       </DialogTitle>
       <DialogContent>
         <Typography variant='body2' className='mb-4'>
-          Select a month. The export will contain one row per day with totals (CA TVAC, CA HTVA and TVA per VAT rate,
-          and revenue split by payment method).
+          Select a month. The Excel file contains a daily summary (CA TVAC, CA HTVA, TVA and payment methods) plus an
+          order-detail sheet with coupon codes, item details and amounts (shown as &quot;null&quot; when no coupon was used).
         </Typography>
         <DatePicker
           views={['month', 'year']}

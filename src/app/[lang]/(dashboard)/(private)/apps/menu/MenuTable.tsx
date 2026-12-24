@@ -37,6 +37,7 @@ import type { ThemeColor } from '@core/types'
 import { del, get, post, put } from '@/services/apiService'
 import { menuEndpoints } from '@/services/endpoints/menu'
 import { getImageUrl } from '@/utils/getImageUrl'
+import { formatMoney } from '@/utils/formatMoney'
 import TablePaginationComponent from '@components/TablePaginationComponent'
 import CustomTextField from '@core/components/mui/TextField'
 import tableStyles from '@core/styles/table.module.css'
@@ -345,40 +346,60 @@ const MenuTable = () => {
         )
       }),
       columnHelper.accessor('price', {
-        header: 'Total price',
+        header: 'Price + VAT',
         cell: ({ row }) => {
           const originalPrice = row.original.price
           const vatRate = row.original.vatRate || 12
-          const totalPrice = Math.round(originalPrice * (1 + vatRate / 100) * 100) / 100
+
+          // item price + VAT = total price — everything rounded to 2 decimals
+          // so the displayed numbers always add up exactly
+          const itemPrice = Math.round(originalPrice * 100) / 100
+          const vatAmount = Math.round(itemPrice * (vatRate / 100) * 100) / 100
+          const totalPrice = Math.round((itemPrice + vatAmount) * 100) / 100
           const offerPercentage = parseFloat(row.original.offer || '0')
 
           if (offerPercentage <= 0) {
-            return <Typography>€{totalPrice}</Typography>
+            return (
+              <div className='flex flex-col'>
+                <Typography variant='body2' color='text.secondary'>
+                  {formatMoney(itemPrice)} + {vatRate}% VAT ({formatMoney(vatAmount)})
+                </Typography>
+                <Typography color='text.primary' className='font-medium'>
+                  = {formatMoney(totalPrice)}
+                </Typography>
+              </div>
+            )
           }
 
-          const finalPrice = Math.round(totalPrice * (1 - offerPercentage / 100))
+          const finalPrice = Math.round(totalPrice * (1 - offerPercentage / 100) * 100) / 100
 
           return (
-            <div className='flex items-center gap-3'>
-              <div style={{ position: 'relative', display: 'inline-block' }}>
-                <Typography component='span' color='text.secondary'>
-                  €{originalPrice}
+            <div className='flex flex-col gap-1'>
+              <div className='flex items-center gap-3'>
+                <div style={{ position: 'relative', display: 'inline-block' }}>
+                  <Typography component='span' color='text.secondary'>
+                    {formatMoney(totalPrice)}
+                  </Typography>
+                  <span
+                    style={{
+                      position: 'absolute',
+                      top: '50%',
+                      left: '-5%',
+                      width: '110%',
+                      height: '1.5px',
+                      backgroundColor: 'red',
+                      transform: 'rotate(-15deg)'
+                    }}
+                  />
+                </div>
+
+                <Typography component='span' color='text.primary' className='font-medium'>
+                  {formatMoney(finalPrice)}
                 </Typography>
-                <span
-                  style={{
-                    position: 'absolute',
-                    top: '50%',
-                    left: '-5%',
-                    width: '110%',
-                    height: '1.5px',
-                    backgroundColor: 'red',
-                    transform: 'rotate(-15deg)'
-                  }}
-                />
               </div>
 
-              <Typography component='span' color='text.primary' className='font-medium'>
-                €{finalPrice}
+              <Typography variant='caption' color='text.secondary'>
+                {formatMoney(itemPrice)} + {vatRate}% VAT ({formatMoney(vatAmount)})
               </Typography>
             </div>
           )

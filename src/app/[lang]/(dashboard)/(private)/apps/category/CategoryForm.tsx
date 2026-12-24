@@ -40,20 +40,35 @@ const CategoryForm = ({ mode, category, onSave, onCancel }: CategoryFormProps) =
       name: category?.name || '',
       description: category?.description || '',
       status: category?.status || 'active',
-      vatRate: category?.vatRate || undefined
+      vatRate: category?.vatRate || undefined,
+      nlName: category?.nameTranslations?.nl || '',
+      nlDescription: category?.descriptionTranslations?.nl || ''
     },
     validationSchema: validationSchema,
 
     // This is crucial for allowing the form to re-initialize with new props
     enableReinitialize: true,
     onSubmit: values => {
+      // Multi-language: base text is the default locale (en), NL is optional.
+      const { nlName, nlDescription, ...rest } = values
+
+      const nameTranslations: Record<string, string> = { en: values.name }
+
+      if (nlName.trim()) nameTranslations.nl = nlName.trim()
+
+      const descriptionTranslations: Record<string, string> = { en: values.description }
+
+      if (nlDescription.trim()) descriptionTranslations.nl = nlDescription.trim()
+
+      const data = { ...rest, nameTranslations, descriptionTranslations }
+
       // On submission, call the onSave prop with the correct data structure
       if (mode === 'edit' && category) {
         // In edit mode, we merge the original category data (like the ID) with the new form values
-        onSave({ ...category, ...values })
+        onSave({ ...category, ...data })
       } else {
         // In add mode, we just pass the new form values
-        onSave(values)
+        onSave(data)
       }
     }
   })
@@ -87,6 +102,30 @@ const CategoryForm = ({ mode, category, onSave, onCancel }: CategoryFormProps) =
         onBlur={formik.handleBlur}
         error={formik.touched.description && Boolean(formik.errors.description)}
         helperText={formik.touched.description && formik.errors.description}
+      />
+
+      <CustomTextField
+        fullWidth
+        name='nlName'
+        label='Name (NL)'
+        placeholder='Voorgerechten'
+        value={formik.values.nlName}
+        onChange={formik.handleChange}
+        onBlur={formik.handleBlur}
+        helperText='Optional Dutch translation — empty means no Dutch name'
+      />
+
+      <CustomTextField
+        fullWidth
+        name='nlDescription'
+        label='Description (NL)'
+        multiline
+        rows={2}
+        placeholder='Nederlandse beschrijving'
+        value={formik.values.nlDescription}
+        onChange={formik.handleChange}
+        onBlur={formik.handleBlur}
+        helperText='Optional Dutch translation — English comes from Description above'
       />
 
       <CustomTextField

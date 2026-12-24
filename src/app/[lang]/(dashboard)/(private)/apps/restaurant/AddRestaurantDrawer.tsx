@@ -46,6 +46,8 @@ type FormData = {
   controlModuleId: string
   vatCardId: string
   description: string
+  language: string
+  currency: string
   status: 'active' | 'inactive' | 'pending' | string
 }
 
@@ -79,6 +81,8 @@ const AddRestaurantDrawer = (props: Props) => {
       controlModuleId: '',
       vatCardId: '',
       description: '',
+      language: 'en',
+      currency: 'eur',
       status: 'active'
     }
   })
@@ -102,6 +106,8 @@ const AddRestaurantDrawer = (props: Props) => {
         controlModuleId: restaurantToEdit?.controlModuleId ?? '',
         vatCardId: restaurantToEdit?.vatCardId ?? '',
         description: restaurantToEdit?.description ?? '',
+        language: restaurantToEdit?.language ?? 'en',
+        currency: restaurantToEdit?.currency ?? 'eur',
         status: restaurantToEdit?.status ?? 'active'
       })
     }
@@ -130,6 +136,8 @@ const AddRestaurantDrawer = (props: Props) => {
         controlModuleId: data.controlModuleId || null,
         vatCardId: data.vatCardId || null,
         description: data.description,
+        language: data.language || null,
+        currency: data.currency || null,
         status: data.status === 'active' // Convert status to boolean
       }
 
@@ -175,6 +183,8 @@ const AddRestaurantDrawer = (props: Props) => {
       controlModuleId: '',
       vatCardId: '',
       description: '',
+      language: 'en',
+      currency: 'eur',
       status: 'active'
     })
   }
@@ -210,6 +220,40 @@ const AddRestaurantDrawer = (props: Props) => {
                 error={!!errors.name}
                 helperText={errors.name?.message}
               />
+            )}
+          />
+
+          <Controller
+            name='language'
+            control={control}
+            render={({ field }) => (
+              <CustomTextField
+                {...field}
+                select
+                fullWidth
+                label='Language'
+                helperText='This restaurant always shows only this language'
+              >
+                <MenuItem value='en'>English</MenuItem>
+                <MenuItem value='nl'>Nederlands (Dutch)</MenuItem>
+              </CustomTextField>
+            )}
+          />
+
+          <Controller
+            name='currency'
+            control={control}
+            render={({ field }) => (
+              <CustomTextField
+                {...field}
+                select
+                fullWidth
+                label='Currency'
+                helperText='This restaurant always shows only this currency'
+              >
+                <MenuItem value='eur'>EUR (€)</MenuItem>
+                <MenuItem value='usd'>USD ($)</MenuItem>
+              </CustomTextField>
             )}
           />
 

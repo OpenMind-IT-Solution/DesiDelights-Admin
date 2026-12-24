@@ -17,6 +17,7 @@ import { Controller, useForm } from 'react-hook-form'
 import { toast } from 'react-toastify'
 
 import { post, postFormData } from '@/services/apiService'
+import { formatMoney } from '@/utils/formatMoney'
 import { categoriesEndpoints } from '@/services/endpoints/category'
 import { menuEndpoints } from '@/services/endpoints/menu'
 import type { MenuItems as MenuItemType } from '@/types/apps/menuTypes'
@@ -41,6 +42,9 @@ type FormValidateType = {
   categoryId: number[]
   vatRate: number
   priority: number
+  nlName: string
+  nlDescription: string
+  usdPrice: string
 }
 
 type CategoryOption = {
@@ -60,6 +64,13 @@ const Dropzone = styled('div')(({ theme }) => ({
   }
 }))
 
+// 2-decimal rounding so item price + VAT always equals the total exactly
+const round2 = (value: number) => Math.round(value * 100) / 100
+
+// Derives the excl-VAT item price from an incl-VAT total (2 decimals)
+const priceFromTotal = (total: number, vatRate: number) =>
+  round2(vatRate > 0 ? total / (1 + vatRate / 100) : total)
+
 const AddMenuItemDrawer = (props: Props) => {
   const { open, handleClose, itemToEdit, refetchData } = props
 
@@ -67,6 +78,7 @@ const AddMenuItemDrawer = (props: Props) => {
   const [uploading, setUploading] = useState(false)
   const [loading, setLoading] = useState(false)
   const [categoryIds, setCategoryIds] = useState<CategoryOption[]>([])
+  const [nextPriority, setNextPriority] = useState(1)
 
   const {
     control,
@@ -86,7 +98,10 @@ const AddMenuItemDrawer = (props: Props) => {
       status: true,
       categoryId: [],
       vatRate: 12,
-      priority: 999999
+      priority: 1,
+      nlName: '',
+      nlDescription: '',
+      usdPrice: ''
     }
   })
 
@@ -138,7 +153,38 @@ const AddMenuItemDrawer = (props: Props) => {
   useEffect(() => {
     getCategoryDropdown(1)
 
+    // Ask the API for the next sequential number (2 items -> 3) instead of
+    // using the old 999999 "put me last" placeholder.
+    const fetchNextPriority = async () => {
+      try {
+        const result = await post(menuEndpoints.nextPriority, { restaurantId: [1] }) as {
+          status: string
+          data?: { priority?: number }
+        }
+
+        if (result.status === 'success' && typeof result.data?.priority === 'number') {
+          const priority = result.data.priority
+
+          setNextPriority(priority)
+
+          // New items (and legacy items still on 999999) get the next number.
+          if (!itemToEdit || (itemToEdit.priority ?? 0) >= 999999) {
+            setValue('priority', priority)
+          }
+        }
+      } catch (error) {
+        console.error('Failed to fetch next priority:', error)
+      }
+    }
+
+    fetchNextPriority()
+
     if (itemToEdit) {
+      const editPriority =
+        itemToEdit.priority != null && itemToEdit.priority < 999999
+          ? itemToEdit.priority
+          : nextPriority
+
       resetForm({
         id: itemToEdit.id || 0,
         name: itemToEdit.name || '',
@@ -149,7 +195,10 @@ const AddMenuItemDrawer = (props: Props) => {
         status: itemToEdit.status ?? true,
         categoryId: itemToEdit.categories?.map(c => c.id) || [],
         vatRate: itemToEdit.vatRate || 12,
-        priority: itemToEdit.priority ?? 999999
+        priority: editPriority,
+        nlName: itemToEdit.nameTranslations?.nl || '',
+        nlDescription: itemToEdit.descriptionTranslations?.nl || '',
+        usdPrice: itemToEdit.prices?.usd != null ? String(itemToEdit.prices.usd) : ''
       })
 
       const existingImages = (itemToEdit.menuImages || []).map(img => {
@@ -161,13 +210,14 @@ const AddMenuItemDrawer = (props: Props) => {
       }).filter(Boolean)
 
       setFiles(existingImages)
-      setTotalPriceInput(Math.round(itemToEdit.price * (1 + (itemToEdit.vatRate || 12) / 100) * 10000) / 10000)
+      setTotalPriceInput(round2(itemToEdit.price * (1 + (itemToEdit.vatRate || 12) / 100)))
     } else {
       resetForm()
+      setValue('priority', nextPriority)
       setFiles([])
       setTotalPriceInput(0)
     }
-  }, [itemToEdit, open, resetForm])
+  }, [itemToEdit, open, resetForm, setValue])
 
   const handleRemoveFile = (fileToRemove: string) => {
     setFiles(prevFiles => prevFiles.filter(file => file !== fileToRemove))
@@ -176,15 +226,16 @@ const AddMenuItemDrawer = (props: Props) => {
   const [totalPriceInput, setTotalPriceInput] = useState<number>(0)
   const watchedVatRate = watch('vatRate')
 
-  const computedPrice = totalPriceInput > 0 && (watchedVatRate || 0) > 0
-    ? Math.round(totalPriceInput / (1 + (watchedVatRate || 0) / 100) * 10000) / 10000
-    : 0
+  // Live breakdown: item price + VAT = total price (all 2 decimals)
+  const displayTotal = round2(totalPriceInput)
+  const computedPrice = totalPriceInput > 0 ? priceFromTotal(displayTotal, watchedVatRate || 0) : 0
+  const vatAmount = round2(displayTotal - computedPrice)
 
   const handleTotalPriceChange = (value: number) => {
     setTotalPriceInput(value)
 
-    if (value > 0 && (watchedVatRate || 0) > 0) {
-      setValue('price', Math.round(value / (1 + (watchedVatRate || 0) / 100) * 10000) / 10000)
+    if (value > 0) {
+      setValue('price', priceFromTotal(round2(value), watchedVatRate || 0))
     }
   }
 
@@ -227,11 +278,36 @@ const AddMenuItemDrawer = (props: Props) => {
   const onSubmit = async (data: FormValidateType) => {
     setLoading(true)
 
+    // Multi-language: base text is the default locale (en); NL is optional.
+    const nameTranslations: Record<string, string> = { en: data.name }
+
+    if (data.nlName.trim()) nameTranslations.nl = data.nlName.trim()
+
+    const descriptionTranslations: Record<string, string> = { en: data.description }
+
+    if (data.nlDescription.trim()) descriptionTranslations.nl = data.nlDescription.trim()
+
+    // Multi-currency: EUR is the default currency (equals the base price),
+    // USD is an explicit override — empty means "fall back to base price".
+    const prices: Record<string, number> = { eur: Number(data.price) || 0 }
+
+    if (data.usdPrice !== '' && !Number.isNaN(Number(data.usdPrice))) {
+      prices.usd = Number(data.usdPrice)
+    }
+
     const payload: Record<string, unknown> = {
       ...data,
       menuImages: files,
-      restaurantId: [1]
+      restaurantId: [1],
+      nameTranslations,
+      descriptionTranslations,
+      prices
     }
+
+    // Strip the local-only form fields from the request body
+    delete payload.nlName
+    delete payload.nlDescription
+    delete payload.usdPrice
 
     if (itemToEdit) {
       payload.menuItemId = itemToEdit.id
@@ -273,7 +349,10 @@ const AddMenuItemDrawer = (props: Props) => {
       status: true,
       categoryId: [],
       vatRate: 12,
-      priority: 999999
+      priority: nextPriority,
+      nlName: '',
+      nlDescription: '',
+      usdPrice: ''
     })
   }
 
@@ -284,7 +363,7 @@ const AddMenuItemDrawer = (props: Props) => {
       variant='temporary'
       onClose={handleReset}
       ModalProps={{ keepMounted: true }}
-      sx={{ '& .MuiDrawer-paper': { width: { xs: 300, sm: 400 } } }}
+      sx={{ '& .MuiDrawer-paper': { width: { xs: 300, sm: 480 } } }}
     >
       <div className='flex items-center justify-between plb-5 pli-6'>
         <Typography variant='h5'>{itemToEdit ? 'Edit Menu Item' : 'Add New Menu Item'}</Typography>
@@ -317,7 +396,7 @@ const AddMenuItemDrawer = (props: Props) => {
                       setValue('vatRate', cat.vatRate)
 
                       if (totalPriceInput > 0) {
-                        setValue('price', Math.round(totalPriceInput / (1 + cat.vatRate / 100) * 10000) / 10000)
+                        setValue('price', priceFromTotal(round2(totalPriceInput), cat.vatRate))
                       }
                     }
                   }
@@ -401,7 +480,7 @@ const AddMenuItemDrawer = (props: Props) => {
                   field.onChange(Number(e.target.value))
 
                   if (totalPriceInput > 0) {
-                    setValue('price', Math.round(totalPriceInput / (1 + Number(e.target.value) / 100) * 10000) / 10000)
+                    setValue('price', priceFromTotal(round2(totalPriceInput), Number(e.target.value)))
                   }
                 }}
                 {...(errors.vatRate && { error: true, helperText: 'VAT rate must be 0 or more.' })}
@@ -416,6 +495,12 @@ const AddMenuItemDrawer = (props: Props) => {
             value={totalPriceInput || ''}
             onChange={e => handleTotalPriceChange(Number(e.target.value))}
           />
+          {totalPriceInput > 0 && (
+            <Typography variant='body2' color='text.secondary'>
+              {formatMoney(computedPrice)} + {watchedVatRate || 0}% VAT ({formatMoney(vatAmount)}) ={' '}
+              {formatMoney(displayTotal)}
+            </Typography>
+          )}
           <Controller
             name='tag'
             control={control}
@@ -476,6 +561,68 @@ const AddMenuItemDrawer = (props: Props) => {
               </Typography>
             </Dropzone>
             {files.length > 0 && <div className='flex flex-wrap mt-4'>{files.map(renderFilePreview)}</div>}
+          </div>
+
+          <Divider />
+
+          <div className='flex flex-col gap-4'>
+            <Typography variant='subtitle2'>Translations (optional)</Typography>
+            <Controller
+              name='nlName'
+              control={control}
+              render={({ field }) => (
+                <CustomTextField
+                  {...field}
+                  fullWidth
+                  label='Name (NL)'
+                  placeholder='Masala Dosa'
+                  helperText='English name comes from the Item Name field above'
+                />
+              )}
+            />
+            <Controller
+              name='nlDescription'
+              control={control}
+              render={({ field }) => (
+                <CustomTextField
+                  {...field}
+                  fullWidth
+                  label='Description (NL)'
+                  placeholder='Krokante dosa'
+                  helperText='English description is taken from the Description field above'
+                />
+              )}
+            />
+          </div>
+
+          <Divider />
+
+          <div className='flex flex-col gap-4'>
+            <Typography variant='subtitle2'>Prices per currency</Typography>
+            <div className='grid grid-cols-2 gap-4'>
+              <CustomTextField
+                fullWidth
+                type='number'
+                label='EUR (default)'
+                value={computedPrice > 0 ? computedPrice.toFixed(2) : (watch('price') || 0).toFixed(2)}
+                InputProps={{ readOnly: true }}
+                helperText='From Total price above'
+              />
+              <Controller
+                name='usdPrice'
+                control={control}
+                render={({ field }) => (
+                  <CustomTextField
+                    {...field}
+                    fullWidth
+                    type='number'
+                    label='USD'
+                    placeholder='10.25'
+                    helperText='Empty = use base price'
+                  />
+                )}
+              />
+            </div>
           </div>
 
           <div className='flex items-center gap-4'>

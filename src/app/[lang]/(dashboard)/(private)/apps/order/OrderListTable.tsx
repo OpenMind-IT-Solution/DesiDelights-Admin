@@ -28,6 +28,7 @@ import {
 } from '@tanstack/react-table'
 import classnames from 'classnames'
 import { toast } from 'react-toastify'
+import * as XLSX from 'xlsx'
 
 // Type Imports
 import { useSession } from 'next-auth/react'
@@ -40,6 +41,8 @@ import type { ThemeColor } from '@core/types'
 import { get, post, put } from '@/services/apiService'
 import { orderEndpoints } from '@/services/endpoints/order'
 import { restaurantEndpoints } from '@/services/endpoints/restaurant'
+import { formatMoney } from '@/utils/formatMoney'
+import { buildOrderDetailSheet, formatFileStamp } from '@/utils/exportOrderReport'
 import OrderItemsDrawer from '@components/dialogs/OrderItemsDrawer'
 import TablePaginationComponent from '@components/TablePaginationComponent'
 import CustomTextField from '@core/components/mui/TextField'
@@ -233,27 +236,21 @@ const OrderListTable = () => {
   const handleDownloadSelected = (ordersToExport: OrderTypeWithAction[]) => {
     if (ordersToExport.length === 0) return
 
-    const headers = Object.keys(ordersToExport[0])
+    try {
+      const worksheet = buildOrderDetailSheet(
+        ordersToExport,
+        `Selected Orders - ${new Date().toLocaleDateString('en-GB')}`
+      )
 
-    const escapeCSV = (value: unknown): string => {
-      if (value == null) return ''
+      const workbook = XLSX.utils.book_new()
 
-      return `"${String(value).replace(/"/g, '""')}"`
+      XLSX.utils.book_append_sheet(workbook, worksheet, 'Orders')
+      XLSX.writeFile(workbook, `Orders_Selected_${formatFileStamp()}.xlsx`)
+      toast.success(`Exported ${ordersToExport.length} order(s).`)
+    } catch (err) {
+      console.error('Failed to export selected orders', err)
+      toast.error('Failed to export selected orders.')
     }
-
-    const rows = ordersToExport.map(order =>
-      headers.map(header => escapeCSV(order[header as keyof OrderTypeWithAction]))
-    )
-
-    const csvContent = [headers.join(','), ...rows.map(row => row.join(','))].join('\n')
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-
-    link.href = url
-    link.download = 'orders-export.csv'
-    link.click()
-    URL.revokeObjectURL(url)
   }
 
   const handleOpenMonthlyExport = async () => {
@@ -427,7 +424,7 @@ const OrderListTable = () => {
       }),
       columnHelper.accessor('totalAmount', {
         header: 'Total Amount',
-        cell: ({ row }) => <Typography>€{row.original.totalAmount}</Typography>
+        cell: ({ row }) => <Typography>{formatMoney(row.original.totalAmount, row.original.currency)}</Typography>
       }),
       columnHelper.accessor('couponCode', {
         header: 'Coupon',
@@ -538,7 +535,7 @@ const OrderListTable = () => {
             <DebouncedInput
               value={globalFilter ?? ''}
               onChange={handleSearchChange}
-              placeholder='Search Order'
+              placeholder='Search Order ID or Coupon Code'
               className='max-sm:is-full'
             />
             <Button
@@ -570,7 +567,7 @@ const OrderListTable = () => {
             <Button
               color='secondary'
               variant='outlined'
-              startIcon={<i className='tabler-file-type-csv' />}
+              startIcon={<i className='tabler-file-spreadsheet' />}
               className='max-sm:is-full'
               disabled={table.getSelectedRowModel().rows.length === 0}
               onClick={() => {
@@ -698,6 +695,7 @@ const OrderListTable = () => {
           setReceiptOrder(null)
         }}
         orderNumber={receiptOrder?.id ?? null}
+        currency={(receiptOrder as any)?.currency || 'eur'}
         items={(receiptOrder?.orderItems || receiptOrder?.items || []).map((item: any) => ({
           name: item.menuItemName || item.name,
           quantity: item.quantity,
